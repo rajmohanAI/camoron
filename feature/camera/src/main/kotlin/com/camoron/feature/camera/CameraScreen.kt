@@ -231,6 +231,8 @@ fun CameraScreen(
                             focalLength35mm = state.selectedCamera?.equivalentFocalLengthMm,
                             zoom = state.zoomRatio,
                             front = state.selectedCamera?.lensFacing == LensFacing.FRONT,
+                            objectScale = state.cameraSettings.skyObjectSize.scale,
+                            music = state.cameraSettings.skyMusic,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -261,6 +263,8 @@ fun CameraScreen(
                     onSettings = onOpenSettings,
                     modifier = Modifier.align(Alignment.TopCenter),
                     onPanoramaDirection = viewModel::togglePanoramaDirection,
+                    onSkySize = viewModel::cycleSkyObjectSize,
+                    onSkyMusic = viewModel::toggleSkyMusic,
                 )
 
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {

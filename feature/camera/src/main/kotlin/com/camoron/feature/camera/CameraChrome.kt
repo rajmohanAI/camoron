@@ -64,6 +64,8 @@ import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.LocalFlorist
 import androidx.compose.material.icons.filled.LocationOff
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.MusicOff
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
@@ -104,6 +106,7 @@ import com.camoron.domain.model.AspectRatioSetting
 import com.camoron.domain.model.FlashMode
 import com.camoron.domain.model.NightSetting
 import com.camoron.domain.model.ShotLook
+import com.camoron.domain.model.SkyObjectSize
 import com.camoron.domain.model.TimerSetting
 import com.camoron.domain.model.VideoMath
 import com.camoron.domain.model.VideoResolution
@@ -132,6 +135,8 @@ internal fun TopMenu(
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
     onPanoramaDirection: () -> Unit = {},
+    onSkySize: () -> Unit = {},
+    onSkyMusic: () -> Unit = {},
 ) {
     val settings = state.cameraSettings
     Row(
@@ -219,6 +224,20 @@ internal fun TopMenu(
                 stringResource(if (vertical) R.string.panorama_vertical else R.string.panorama_horizontal),
             ) {
                 MenuIcon(if (vertical) Icons.Filled.SwapVert else Icons.Filled.SwapHoriz, if (vertical) MODE_SELECTED else Color.White)
+            }
+        }
+        if (state.mode == CaptureMode.SKY) {
+            val (sizeLabel, sizeGlyph) = when (settings.skyObjectSize) {
+                SkyObjectSize.NORMAL -> R.string.sky_size_normal to "S"
+                SkyObjectSize.LARGE -> R.string.sky_size_large to "L"
+                SkyObjectSize.HUGE -> R.string.sky_size_huge to "XL"
+            }
+            TopMenuButton(stringResource(R.string.cd_sky_size), onSkySize, stringResource(sizeLabel)) {
+                TextGlyph(sizeGlyph, if (settings.skyObjectSize == SkyObjectSize.NORMAL) Color.White else MODE_SELECTED)
+            }
+            val music = settings.skyMusic
+            TopMenuButton(stringResource(R.string.cd_sky_music), onSkyMusic, stringResource(if (music) R.string.option_on else R.string.option_off)) {
+                MenuIcon(if (music) Icons.Filled.MusicNote else Icons.Filled.MusicOff, if (music) MODE_SELECTED else Color.White)
             }
         }
         if (state.mode == CaptureMode.TIMELAPSE && !state.recording) {

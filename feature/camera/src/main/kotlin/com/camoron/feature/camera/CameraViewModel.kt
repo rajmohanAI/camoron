@@ -32,6 +32,7 @@ import com.camoron.domain.model.PhotoAdjustments
 import com.camoron.domain.model.PixelSize
 import com.camoron.domain.model.SkyCatalogue
 import com.camoron.domain.model.ShotLook
+import com.camoron.domain.model.SkyObjectSize
 import com.camoron.domain.model.TimelapseSpeed
 import com.camoron.domain.model.TimerSetting
 import com.camoron.domain.model.VideoKind
@@ -787,6 +788,12 @@ class CameraViewModel @Inject constructor(
     fun cycleTimelapseSpeed() = updateCameraSettings {
         it.copy(timelapseSpeed = TimelapseSpeed.entries[(it.timelapseSpeed.ordinal + 1) % TimelapseSpeed.entries.size])
     }
+
+    fun cycleSkyObjectSize() = updateCameraSettings {
+        it.copy(skyObjectSize = SkyObjectSize.entries[(it.skyObjectSize.ordinal + 1) % SkyObjectSize.entries.size])
+    }
+
+    fun toggleSkyMusic() = updateCameraSettings { it.copy(skyMusic = !it.skyMusic) }
 
     fun cycleTimer() = updateCameraSettings {
         it.copy(timer = TimerSetting.entries[(it.timer.ordinal + 1) % TimerSetting.entries.size])

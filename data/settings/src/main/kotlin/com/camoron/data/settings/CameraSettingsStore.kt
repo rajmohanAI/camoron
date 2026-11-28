@@ -7,6 +7,7 @@ import com.camoron.domain.model.CameraSettings
 import com.camoron.domain.model.FlashMode
 import com.camoron.domain.model.NightSetting
 import com.camoron.domain.model.ShotLook
+import com.camoron.domain.model.SkyObjectSize
 import com.camoron.domain.model.TimelapseSpeed
 import com.camoron.domain.model.TimerSetting
 import com.camoron.domain.model.VideoResolution
@@ -37,6 +38,8 @@ internal data class StoredCameraSettings(
     val geotag: Boolean? = null,
     val videoResolution: String? = null,
     val timelapseSpeed: String? = null,
+    val skyObjectSize: String? = null,
+    val skyMusic: Boolean? = null,
     /** Format version; missing in files written before Night defaulted to Auto. */
     val version: Int? = null,
 ) {
@@ -62,6 +65,8 @@ internal data class StoredCameraSettings(
             geotag = geotag ?: defaults.geotag,
             videoResolution = enumOrNull<VideoResolution>(videoResolution) ?: defaults.videoResolution,
             timelapseSpeed = enumOrNull<TimelapseSpeed>(timelapseSpeed) ?: defaults.timelapseSpeed,
+            skyObjectSize = enumOrNull<SkyObjectSize>(skyObjectSize) ?: defaults.skyObjectSize,
+            skyMusic = skyMusic ?: defaults.skyMusic,
         )
     }
 
@@ -82,6 +87,8 @@ internal data class StoredCameraSettings(
             geotag = settings.geotag,
             videoResolution = settings.videoResolution.name,
             timelapseSpeed = settings.timelapseSpeed.name,
+            skyObjectSize = settings.skyObjectSize.name,
+            skyMusic = settings.skyMusic,
             version = CURRENT_VERSION,
         )
 
