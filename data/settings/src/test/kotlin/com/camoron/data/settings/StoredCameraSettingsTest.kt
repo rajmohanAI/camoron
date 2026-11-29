@@ -5,6 +5,7 @@ import com.camoron.domain.model.CameraSettings
 import com.camoron.domain.model.FlashMode
 import com.camoron.domain.model.NightSetting
 import com.camoron.domain.model.ShotLook
+import com.camoron.domain.model.SkyObjectSize
 import com.camoron.domain.model.TimelapseSpeed
 import com.camoron.domain.model.TimerSetting
 import com.camoron.domain.model.VideoResolution
@@ -29,6 +30,8 @@ class StoredCameraSettingsTest {
             enhance = false,
             videoResolution = VideoResolution.UHD,
             timelapseSpeed = TimelapseSpeed.X60,
+            skyObjectSize = SkyObjectSize.HUGE,
+            skyMusic = false,
         )
         val out = ByteArrayOutputStream()
         StoredCameraSettingsSerializer.writeTo(StoredCameraSettings.from(settings), out)

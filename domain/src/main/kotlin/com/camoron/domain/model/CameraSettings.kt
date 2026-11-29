@@ -44,7 +44,18 @@ data class CameraSettings(
     /** Video and Cinematic recording size; 4K only where the camera and encoder support it. */
     val videoResolution: VideoResolution = VideoResolution.FHD,
     val timelapseSpeed: TimelapseSpeed = TimelapseSpeed.X15,
+    /** How big Sky view draws the stars, sun, moon and planets. */
+    val skyObjectSize: SkyObjectSize = SkyObjectSize.LARGE,
+    /** The soft ambient music that plays while Sky view is open. */
+    val skyMusic: Boolean = true,
 )
+
+/**
+ * How big Sky view draws things. Planets and stars are points to the eye, so a true-to-size sky is
+ * a scatter of dots; like planetarium apps, Sky view draws them larger than life so they can be
+ * found and told apart. [scale] multiplies the normal size.
+ */
+enum class SkyObjectSize(val scale: Float) { NORMAL(1f), LARGE(1.6f), HUGE(2.3f) }
 
 /** How a saved JPEG should be adjusted so it matches the preview. */
 data class PhotoAdjustments(

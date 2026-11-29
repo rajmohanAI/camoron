@@ -20,9 +20,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextMeasurer
@@ -61,7 +67,10 @@ internal fun SkyOverlay(
     zoom: Float,
     front: Boolean,
     modifier: Modifier = Modifier,
+    objectScale: Float = 1f,
+    music: Boolean = true,
 ) {
+    SkyMusic(music)
     val sky = remember(catalogue) { catalogue?.let { SkyScene(it) } }
     var frame by remember { mutableLongStateOf(0L) }
     var location by remember { mutableStateOf<GeoPoint?>(null) }
@@ -100,7 +109,7 @@ internal fun SkyOverlay(
             // Reading the frame count redraws this on every frame.
             if (frame < 0 || sky == null || !haveOrientation || sky.placedFor == null) return@Canvas
             val focal = ((focalLength35mm ?: DEFAULT_FOCAL_35MM) / FULL_FRAME_DIAGONAL_MM * hypot(size.width, size.height)) * zoom
-            sky.draw(this, measurer, smoothed, focal, front, compass)
+            sky.draw(this, measurer, smoothed, focal, front, compass, objectScale)
         }
         // The crosshair in the middle, and what it is on.
         Canvas(Modifier.fillMaxSize()) {
@@ -198,7 +207,17 @@ private class SkyScene(private val catalogue: SkyCatalogue) {
         into[at] = scratch[0]; into[at + 1] = scratch[1]; into[at + 2] = scratch[2]
     }
 
-    fun draw(scope: DrawScope, measurer: TextMeasurer, m: FloatArray, focal: Float, front: Boolean, compass: Array<String>) = with(scope) {
+    fun draw(
+        scope: DrawScope,
+        measurer: TextMeasurer,
+        m: FloatArray,
+        focal: Float,
+        front: Boolean,
+        compass: Array<String>,
+        scale: Float,
+    ) = with(scope) {
+        // Text grows more gently than the dots, so labels stay readable without crowding the sky.
+        val textScale = 1f + (scale - 1f) * 0.35f
         val w = size.width
         val h = size.height
         val margin = 0.25f * maxOf(w, h)
@@ -219,7 +238,7 @@ private class SkyScene(private val catalogue: SkyCatalogue) {
         }
         for (i in 0 until 8) {
             if (!project(cardinals, i * 3, point)) continue
-            label(measurer, compass[i], point, horizonColor, if (i % 2 == 0) 14 else 11, below = true)
+            label(measurer, compass[i], point, horizonColor, if (i % 2 == 0) 15f else 12f, below = true)
         }
 
         // Constellation figures.
@@ -235,33 +254,175 @@ private class SkyScene(private val catalogue: SkyCatalogue) {
             }
         }
         catalogue.constellations.forEachIndexed { i, c ->
-            if (project(labels, i * 3, point)) label(measurer, c.name, point, figure.copy(alpha = 0.8f), 12)
+            if (project(labels, i * 3, point)) label(measurer, c.name, point, figure.copy(alpha = 0.8f), 12 * textScale)
         }
 
-        // Stars, sized by brightness and tinted by colour; those below the horizon dimmed.
+        // Stars, sized by brightness and tinted by colour; those below the horizon dimmed. Drawn
+        // larger than life (as planetarium apps do), with a soft glow round the bright ones.
         val unit = 1.dp.toPx()
         catalogue.stars.forEachIndexed { i, star ->
             if (!project(stars, i * 3, point)) return@forEachIndexed
             val below = stars[i * 3 + 2] < 0
-            val radius = (3.4 - 0.55 * star.magnitude).coerceAtLeast(0.7).toFloat() * unit
-            drawCircle(starColor(star.bv).copy(alpha = if (below) 0.35f else 1f), radius, Offset(point[0], point[1]))
+            val radius = (STAR_BASE - STAR_PER_MAGNITUDE * star.magnitude).coerceAtLeast(STAR_MIN).toFloat() * unit * scale
+            val color = starColor(star.bv)
+            val alpha = if (below) 0.35f else 1f
+            val centre = Offset(point[0], point[1])
+            if (star.magnitude < GLOW_MAGNITUDE) glow(color, centre, radius * 3.2f, 0.4f * alpha)
+            drawCircle(color.copy(alpha = alpha), radius, centre)
             val name = star.name
             if (name != null && star.magnitude <= NAMED_STAR_MAGNITUDE) {
-                label(measurer, name, point, Color.White.copy(alpha = if (below) 0.4f else 0.85f), 11, offset = radius)
+                label(measurer, name, point, Color.White.copy(alpha = if (below) 0.4f else 0.85f), 12 * textScale, offset = radius)
             }
         }
 
-        // The sun, the moon and the planets, always named.
+        // The sun, the moon and the planets, always named, each drawn as a small picture of itself.
+        val sun = bodies.firstOrNull { it.kind == SolarSystemBody.Kind.SUN }
         for (body in bodies) {
             if (!project(body.enu, 0, point)) continue
-            val (color, radius) = when (body.kind) {
-                SolarSystemBody.Kind.SUN -> Color(0xFFFFD54F) to 14f
-                SolarSystemBody.Kind.MOON -> Color(0xFFE0E0E0) to 12f
-                SolarSystemBody.Kind.PLANET -> Color(0xFFFFB74D) to (5.0 - 0.5 * body.magnitude).coerceIn(3.0, 7.0).toFloat()
-            }
             val below = body.enu[2] < 0
-            drawCircle(color.copy(alpha = if (below) 0.45f else 1f), radius * unit, Offset(point[0], point[1]))
-            label(measurer, body.name, point, color.copy(alpha = if (below) 0.55f else 1f), 14, offset = radius * unit)
+            val alpha = if (below) 0.45f else 1f
+            val look = bodyLook(body)
+            val radius = look.radius * unit * scale
+            val centre = Offset(point[0], point[1])
+            glow(look.glow, centre, radius * look.glowReach, 0.55f * alpha)
+            when (body.kind) {
+                SolarSystemBody.Kind.MOON -> drawMoon(body, sun, centre, radius, m, focal, front, alpha)
+                else -> drawGlobe(body.name, look, centre, radius, alpha)
+            }
+            label(measurer, body.name, point, look.label.copy(alpha = if (below) 0.55f else 1f), 15 * textScale, offset = radius * look.labelLift)
+        }
+    }
+
+    /** How one body of the solar system is drawn: its size in dp, colours, and glow. */
+    private class BodyLook(
+        val radius: Float,
+        val light: Color,
+        val dark: Color,
+        val glow: Color,
+        val label: Color,
+        val glowReach: Float = 2.6f,
+        val labelLift: Float = 1f,
+    )
+
+    private fun bodyLook(body: Body): BodyLook = when (body.kind) {
+        SolarSystemBody.Kind.SUN -> BodyLook(22f, Color(0xFFFFF6C8), Color(0xFFFFB300), Color(0xFFFFC94D), Color(0xFFFFD54F), glowReach = 3.4f)
+        SolarSystemBody.Kind.MOON -> BodyLook(20f, Color(0xFFF2F2EC), Color(0xFFB9B9B2), Color(0xFFDDE6F2), Color(0xFFE0E0E0))
+        SolarSystemBody.Kind.PLANET -> when (body.name) {
+            "Mercury" -> BodyLook(8f, Color(0xFFD9CFC4), Color(0xFF8E857B), Color(0xFFCFC6BC), Color(0xFFD7CCC8))
+            "Venus" -> BodyLook(11f, Color(0xFFFFF8E1), Color(0xFFE6C77A), Color(0xFFFFF1C1), Color(0xFFFFE9A8))
+            "Mars" -> BodyLook(10f, Color(0xFFFF9E6E), Color(0xFFB4421E), Color(0xFFFF7A45), Color(0xFFFF9E6E))
+            "Jupiter" -> BodyLook(14f, Color(0xFFF5E2C4), Color(0xFFB98A5C), Color(0xFFF0D6A8), Color(0xFFF3D9AE))
+            "Saturn" -> BodyLook(12f, Color(0xFFF6E3AE), Color(0xFFC49A4C), Color(0xFFF2D98C), Color(0xFFF2D98C), labelLift = 1.3f)
+            "Uranus" -> BodyLook(9f, Color(0xFFD4F6F7), Color(0xFF6FC3C9), Color(0xFFA8E8EC), Color(0xFFA8E8EC))
+            "Neptune" -> BodyLook(9f, Color(0xFFA9C6FF), Color(0xFF3557C7), Color(0xFF7FA2FF), Color(0xFF9DB7FF))
+            else -> BodyLook(9f, Color(0xFFFFCC80), Color(0xFFE08A1E), Color(0xFFFFB74D), Color(0xFFFFB74D))
+        }
+    }
+
+    private fun DrawScope.glow(color: Color, centre: Offset, reach: Float, alpha: Float) {
+        drawCircle(
+            Brush.radialGradient(listOf(color.copy(alpha = alpha), color.copy(alpha = alpha * 0.25f), Color.Transparent), centre, reach),
+            reach,
+            centre,
+        )
+    }
+
+    /** A lit ball: bright towards the top left, darker at the limb, with Jupiter's belts and Saturn's rings. */
+    private fun DrawScope.drawGlobe(name: String, look: BodyLook, centre: Offset, radius: Float, alpha: Float) {
+        val ring = name == "Saturn"
+        val tilt = -18f
+        if (ring) {
+            // The back half of the ring, behind the ball.
+            rotate(tilt, centre) {
+                drawArc(
+                    look.light.copy(alpha = 0.75f * alpha), 180f, 180f, false,
+                    Offset(centre.x - radius * 2.1f, centre.y - radius * 0.62f), Size(radius * 4.2f, radius * 1.24f),
+                    style = Stroke(radius * 0.32f),
+                )
+            }
+        }
+        val shade = Brush.radialGradient(
+            listOf(look.light.copy(alpha = alpha), look.dark.copy(alpha = alpha)),
+            Offset(centre.x - radius * 0.35f, centre.y - radius * 0.35f),
+            radius * 1.5f,
+        )
+        drawCircle(shade, radius, centre)
+        if (name == "Jupiter") {
+            val ball = Path().apply { addOval(Rect(centre, radius)) }
+            clipPath(ball) {
+                val band = look.dark.copy(alpha = 0.55f * alpha)
+                for (y in floatArrayOf(-0.38f, 0.12f, 0.45f)) {
+                    drawRect(band, Offset(centre.x - radius, centre.y + y * radius), Size(radius * 2, radius * 0.16f))
+                }
+                drawCircle(Color(0xFFC1440E).copy(alpha = 0.8f * alpha), radius * 0.13f, Offset(centre.x + radius * 0.35f, centre.y + radius * 0.3f))
+            }
+        }
+        if (name == "Mars") {
+            // A white polar cap.
+            clipPath(Path().apply { addOval(Rect(centre, radius)) }) {
+                drawCircle(Color(0xFFFFF0EB).copy(alpha = alpha), radius * 0.3f, Offset(centre.x, centre.y - radius * 0.85f))
+            }
+        }
+        if (ring) {
+            // The front half of the ring, across the ball.
+            rotate(tilt, centre) {
+                drawArc(
+                    look.light.copy(alpha = 0.9f * alpha), 0f, 180f, false,
+                    Offset(centre.x - radius * 2.1f, centre.y - radius * 0.62f), Size(radius * 4.2f, radius * 1.24f),
+                    style = Stroke(radius * 0.32f),
+                )
+            }
+        }
+    }
+
+    /**
+     * The moon in its current phase: the side facing the sun lit, the rest faintly visible by
+     * earthshine, with the terminator turned to point at where the sun is.
+     */
+    private fun DrawScope.drawMoon(moon: Body, sun: Body?, centre: Offset, radius: Float, m: FloatArray, focal: Float, front: Boolean, alpha: Float) {
+        val look = bodyLook(moon)
+        drawCircle(Color(0xFF3A3F4A).copy(alpha = 0.9f * alpha), radius, centre)
+        if (sun == null) {
+            drawCircle(look.light.copy(alpha = alpha), radius, centre)
+            return
+        }
+        // Phase angle: the sun–moon separation as seen from here (the moon is close enough that the
+        // difference from the moon's own view is under a degree).
+        val elongation = SkyMath.separationDegrees(moon.enu, sun.enu)
+        val cosPhase = -kotlin.math.cos(Math.toRadians(elongation)).toFloat() // +1 full, −1 new
+        // Which way the sun is on the picture: step a little from the moon towards it and project.
+        val towards = DoubleArray(3) { moon.enu[it] + (sun.enu[it] - moon.enu[it]) * 0.02 }
+        val pointer = FloatArray(2)
+        val angle = if (SkyMath.project(towards, m, focal, size.width, size.height, front, pointer)) {
+            Math.toDegrees(kotlin.math.atan2((pointer[1] - centre.y).toDouble(), (pointer[0] - centre.x).toDouble())).toFloat()
+        } else {
+            0f
+        }
+        val lit = Path().apply {
+            // The half facing the sun (+x before turning) ...
+            arcTo(Rect(centre, radius), -90f, 180f, true)
+            // ... then back up along the terminator, which bulges away from the sun past half lit.
+            val steps = 24
+            for (j in 0..steps) {
+                val t = Math.PI * j / steps
+                val y = radius * kotlin.math.cos(t).toFloat()
+                val x = -cosPhase * radius * kotlin.math.sin(t).toFloat()
+                lineTo(centre.x + x, centre.y + y)
+            }
+            close()
+        }
+        rotate(angle, centre) {
+            drawPath(
+                lit,
+                Brush.radialGradient(listOf(look.light.copy(alpha = alpha), look.dark.copy(alpha = alpha)), centre, radius * 1.3f),
+            )
+            // A few grey seas so it reads as the moon at a glance.
+            clipPath(lit) {
+                val sea = Color(0xFF8E9099).copy(alpha = 0.45f * alpha)
+                drawCircle(sea, radius * 0.22f, Offset(centre.x - radius * 0.2f, centre.y - radius * 0.3f))
+                drawCircle(sea, radius * 0.16f, Offset(centre.x + radius * 0.3f, centre.y - radius * 0.1f))
+                drawCircle(sea, radius * 0.12f, Offset(centre.x - radius * 0.05f, centre.y + radius * 0.35f))
+            }
         }
     }
 
@@ -270,7 +431,7 @@ private class SkyScene(private val catalogue: SkyCatalogue) {
         text: String,
         at: FloatArray,
         color: Color,
-        sizeSp: Int,
+        sizeSp: Float,
         offset: Float = 0f,
         below: Boolean = false,
     ) {
@@ -326,6 +487,12 @@ private class SkyScene(private val catalogue: SkyCatalogue) {
         const val HORIZON_STEPS = 180
         /** Stars this bright or brighter are named on the picture. */
         const val NAMED_STAR_MAGNITUDE = 1.6
+        /** Stars brighter than this get a glow. */
+        const val GLOW_MAGNITUDE = 2.0
+        /** A star's radius in dp at size Normal: [STAR_BASE] less [STAR_PER_MAGNITUDE] a magnitude, at least [STAR_MIN]. */
+        const val STAR_BASE = 4.2
+        const val STAR_PER_MAGNITUDE = 0.6
+        const val STAR_MIN = 1.1
         const val BODY_RADIUS = 6.0
         const val STAR_RADIUS = 4.0
         const val CONSTELLATION_RADIUS = 15.0
