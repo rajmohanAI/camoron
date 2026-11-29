@@ -53,6 +53,16 @@ class StoredCameraSettingsTest {
     }
 
     @Test
+    fun `photos saved as 3 by 4 before full screen became the default move to full screen once`() {
+        assertThat(StoredCameraSettings(aspectRatio = "RATIO_3_4", version = 2).toDomain().aspectRatio)
+            .isEqualTo(AspectRatioSetting.FULL_SCREEN)
+        val chosenSince = StoredCameraSettings.from(CameraSettings(aspectRatio = AspectRatioSetting.RATIO_3_4))
+        assertThat(chosenSince.toDomain().aspectRatio).isEqualTo(AspectRatioSetting.RATIO_3_4)
+        assertThat(StoredCameraSettings(aspectRatio = "RATIO_9_16", version = 2).toDomain().aspectRatio)
+            .isEqualTo(AspectRatioSetting.RATIO_9_16)
+    }
+
+    @Test
     fun `empty record is the defaults`() {
         assertThat(StoredCameraSettings().toDomain()).isEqualTo(CameraSettings())
     }
