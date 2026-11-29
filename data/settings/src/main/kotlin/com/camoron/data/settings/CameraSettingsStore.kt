@@ -40,7 +40,7 @@ internal data class StoredCameraSettings(
     val timelapseSpeed: String? = null,
     val skyObjectSize: String? = null,
     val skyMusic: Boolean? = null,
-    /** Format version; missing in files written before Night defaulted to Auto. */
+    /** Format version; missing in files written before Night defaulted to Auto. 3 since full screen became the default shape. */
     val version: Int? = null,
 ) {
     fun toDomain(): CameraSettings {
@@ -48,7 +48,11 @@ internal data class StoredCameraSettings(
         return CameraSettings(
             flash = enumOrNull<FlashMode>(flash) ?: defaults.flash,
             timer = enumOrNull<TimerSetting>(timer) ?: defaults.timer,
-            aspectRatio = enumOrNull<AspectRatioSetting>(aspectRatio) ?: defaults.aspectRatio,
+            // Photos used to default to 3:4, so older files hold 3:4 whether or not anyone chose it.
+            // Move them to the new full screen default once, as Night below.
+            aspectRatio = enumOrNull<AspectRatioSetting>(aspectRatio)
+                ?.takeUnless { it == AspectRatioSetting.RATIO_3_4 && (version ?: 0) < FULL_SCREEN_VERSION }
+                ?: defaults.aspectRatio,
             selfieMirror = selfieMirror ?: defaults.selfieMirror,
             shutterSound = shutterSound ?: defaults.shutterSound,
             autoFocusTracking = autoFocusTracking ?: defaults.autoFocusTracking,
@@ -94,7 +98,10 @@ internal data class StoredCameraSettings(
 
         /** The version in which Night's default became Auto. */
         private const val NIGHT_AUTO_VERSION = 2
-        const val CURRENT_VERSION = NIGHT_AUTO_VERSION
+
+        /** The version in which photos' default shape became full screen. */
+        private const val FULL_SCREEN_VERSION = 3
+        const val CURRENT_VERSION = FULL_SCREEN_VERSION
     }
 }
 

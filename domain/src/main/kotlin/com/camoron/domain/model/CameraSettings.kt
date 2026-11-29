@@ -23,7 +23,8 @@ enum class AspectRatioSetting {
 data class CameraSettings(
     val flash: FlashMode = FlashMode.OFF,
     val timer: TimerSetting = TimerSetting.OFF,
-    val aspectRatio: AspectRatioSetting = AspectRatioSetting.RATIO_3_4,
+    /** Full screen by default, as the phone's own camera opens: the picture fills the whole screen. */
+    val aspectRatio: AspectRatioSetting = AspectRatioSetting.FULL_SCREEN,
     val selfieMirror: Boolean = true,
     val shutterSound: Boolean = true,
     val autoFocusTracking: Boolean = true,
