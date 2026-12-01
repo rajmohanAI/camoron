@@ -55,11 +55,14 @@ internal val MORE_MODES = listOf(
 )
 
 /**
- * The mode row's entries: the main modes, the More mode in use (if any) beside them so it stays
- * visible and selected, then More itself (null).
+ * The mode row's entries: the main modes this phone can do, the More mode in use (if any) beside
+ * them so it stays visible and selected, then More itself (null).
  */
-internal fun modeRowEntries(selected: CaptureMode): List<CaptureMode?> =
-    MAIN_MODES + listOfNotNull(selected.takeIf { it in MORE_MODES }) + listOf(null)
+internal fun modeRowEntries(selected: CaptureMode, available: Set<CaptureMode> = CaptureMode.entries.toSet()): List<CaptureMode?> =
+    MAIN_MODES.filter { it in available || it == selected } + listOfNotNull(selected.takeIf { it in MORE_MODES }) + listOf(null)
+
+/** The More sheet's modes this phone can do, in the sheet's order. */
+internal fun moreModes(available: Set<CaptureMode>): List<CaptureMode> = MORE_MODES.filter { it in available }
 
 /** A tool in the More sheet that isn't a camera mode, such as a scanner. */
 internal class MoreTool(val label: Int, val icon: ImageVector, val onClick: () -> Unit)
@@ -72,6 +75,7 @@ internal fun MoreModesSheet(
     onSelect: (CaptureMode) -> Unit,
     onDismiss: () -> Unit,
     tools: List<MoreTool> = emptyList(),
+    available: Set<CaptureMode> = CaptureMode.entries.toSet(),
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -84,7 +88,7 @@ internal fun MoreModesSheet(
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(MORE_MODES) { mode ->
+            items(moreModes(available)) { mode ->
                 MoreTile(modeIcon(mode), stringResource(modeLabel(mode)), mode == selected) { onSelect(mode) }
             }
             items(tools) { tool ->

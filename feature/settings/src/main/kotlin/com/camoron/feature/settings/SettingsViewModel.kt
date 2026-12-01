@@ -2,8 +2,10 @@ package com.camoron.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.camoron.domain.model.CameraExtension
 import com.camoron.domain.model.CameraSettings
 import com.camoron.domain.model.DeviceProfile
+import com.camoron.domain.model.LensFacing
 import com.camoron.domain.repository.CameraController
 import com.camoron.domain.repository.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -21,6 +23,16 @@ data class SettingsUiState(
 ) {
     /** Japan, Korea and some other regions require an audible shutter; the switch is locked there. */
     val shutterSoundLocked: Boolean get() = profile?.mustPlayShutterSound == true
+
+    /** Phone's HDR uses the maker's own HDR (or automatic) mode, so it is offered only where one exists. */
+    val showPhoneHdr: Boolean
+        get() = profile?.cameras.orEmpty().any { CameraExtension.HDR in it.extensions || CameraExtension.AUTO in it.extensions }
+
+    /** Focus tracking follows a tapped subject, which needs a camera that can focus on a chosen spot. */
+    val showAfTracking: Boolean get() = profile?.cameras.orEmpty().any { it.supportsTapToFocus }
+
+    /** Mirroring only applies to selfies, so it needs a front camera. */
+    val showSelfieMirror: Boolean get() = profile?.bestCamera(LensFacing.FRONT) != null
 }
 
 @HiltViewModel

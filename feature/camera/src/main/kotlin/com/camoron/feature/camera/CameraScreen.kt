@@ -132,6 +132,7 @@ fun CameraScreen(
     val focusTarget by viewModel.focusTarget.collectAsStateWithLifecycle()
     val enhance = viewModel.enhanceParams.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val haptics = rememberHaptics()
     var quarterTurns by remember { mutableIntStateOf(0) }
     TrackDeviceRotation { degrees ->
         viewModel.onDeviceRotation(degrees)
@@ -218,6 +219,12 @@ fun CameraScreen(
                 onSurfaceDestroyed = viewModel::onSurfaceDestroyed,
                 onTap = viewModel::focusAt,
                 onPinch = viewModel::onPinch,
+                onSwipeMode = { step ->
+                    swipedMode(state.mode, state.availableModes, step)?.let { mode ->
+                        haptics.tick()
+                        viewModel.setMode(mode)
+                    }
+                },
                 shapeBlur = shapeBlur.value,
                 modifier = Modifier.align(Alignment.TopCenter).then(previewArea),
                 onInsetReady = viewModel::onInsetSurfaceReady,
@@ -352,6 +359,8 @@ private fun PreviewArea(
     onSurfaceDestroyed: () -> Unit,
     onTap: (Float, Float) -> Unit,
     onPinch: (Float) -> Unit,
+    /** A sideways swipe across the preview: +1 for the next mode, -1 for the previous one. */
+    onSwipeMode: (Int) -> Unit = {},
     shapeBlur: Float = 0f,
     modifier: Modifier = Modifier,
     onInsetReady: (SurfacePreviewTarget) -> Unit = {},
@@ -361,6 +370,7 @@ private fun PreviewArea(
     /** Drawn over the camera's whole (partly clipped) picture, in its coordinates. */
     overlay: @Composable () -> Unit = {},
 ) {
+    val swipeMode by rememberUpdatedState(onSwipeMode)
     BoxWithConstraints(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
         val bufferSize = state.previewSize
         if (bufferSize != null) {
@@ -380,7 +390,8 @@ private fun PreviewArea(
                     }
                     .pointerInput(Unit) {
                         detectTransformGestures { _, _, zoom, _ -> if (zoom != 1f) onPinch(zoom) }
-                    },
+                    }
+                    .modeSwipe(enabled = !state.recording && !state.panoramaSweeping) { step -> swipeMode(step) },
             ) {
                 // Video frames arrive already enhanced by the camera's renderer.
                 CameraPreview(
@@ -762,7 +773,14 @@ private fun BottomBar(
     ) {
         // While recording the mode can't change; keep the space so the shutter doesn't jump.
         Box(Modifier.height(MODE_ROW_HEIGHT), contentAlignment = Alignment.Center) {
-            if (!state.recording) ModeCarousel(selected = state.mode, onSelect = onModeChange, onDocumentPages = onDocumentPages)
+            if (!state.recording) {
+                ModeCarousel(
+                    selected = state.mode,
+                    onSelect = onModeChange,
+                    onDocumentPages = onDocumentPages,
+                    available = state.availableModes,
+                )
+            }
         }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 32.dp),

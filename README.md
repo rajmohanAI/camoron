@@ -48,13 +48,15 @@ Clean Architecture with MVVM, one Gradle module per layer:
 
 Key rules:
 
-* Hardware capabilities are read once by `CapabilityMapper`; every manual control in the UI is
-  enabled or disabled from the resulting `CameraCapabilities`. LEGACY devices never get manual
+* Hardware capabilities are read once by `CapabilityMapper`; every manual control, mode and
+  setting the phone can't support is hidden (not shown disabled), from the resulting
+  `CameraCapabilities` (`availableModes`, `ProPreset.appliesTo`, the Settings screen's `show*` flags). LEGACY devices never get manual
   sensor controls even if they report ranges.
 * `CameraController.deviceProfile()` scans every camera at startup (flash, zoom range, focal
   length, close focus, frame rates, high-speed video, maker extensions, concurrent cameras,
   mandatory shutter sound). Menus and modes only appear when the profile says the hardware can do
   them.
+* Motion timings come from `Motion` in `:core:designsystem`, so menus, sheets and screens move alike.
 * `SanitizeManualSettings` clamps user values to the camera's ranges before they reach Camera2.
 * `FeatureGate` is the only place that decides what Pro (including the 1-month trial) and Basic
   (after the trial) can do.

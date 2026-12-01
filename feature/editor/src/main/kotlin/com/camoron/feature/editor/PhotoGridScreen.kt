@@ -3,10 +3,13 @@ package com.camoron.feature.editor
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.util.LruCache
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,12 +39,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -175,9 +180,15 @@ private fun PhotoGrid(
 @Composable
 private fun PhotoCell(uri: String, onClick: () -> Unit) {
     val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, uri) {
-        value = withContext(Dispatchers.IO) { thumbnail(context, Uri.parse(uri)) }
+    // A thumbnail seen before shows at once, so scrolling back and returning to the tab never blinks.
+    val cached = remember(uri) { ThumbnailCache[uri] }
+    val bitmap by produceState(initialValue = cached, uri) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) { thumbnail(context, Uri.parse(uri))?.also { ThumbnailCache[uri] = it } }
+        }
     }
+    // New thumbnails fade in rather than popping in.
+    val fade by animateFloatAsState(if (bitmap != null) 1f else 0f, tween(if (cached != null) 0 else THUMBNAIL_FADE_MS), label = "thumb")
     Box(
         Modifier
             .aspectRatio(1f)
@@ -186,7 +197,12 @@ private fun PhotoCell(uri: String, onClick: () -> Unit) {
             .clickable(onClick = onClick),
     ) {
         bitmap?.let {
-            Image(it, contentDescription = stringResource(R.string.cd_photo), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Image(
+                it,
+                contentDescription = stringResource(R.string.cd_photo),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = fade },
+            )
         }
     }
 }
@@ -200,4 +216,23 @@ private fun thumbnail(context: Context, uri: Uri): ImageBitmap? = runCatching {
 }.getOrNull()
 
 private const val COLUMNS = 3
+private const val THUMBNAIL_FADE_MS = 150
+
+/**
+ * Grid thumbnails already decoded, shared by the Gallery and Edit tabs and kept while the app runs,
+ * up to an eighth of the app's memory, least recently shown first out.
+ */
+private object ThumbnailCache {
+    private val maxBytes = (Runtime.getRuntime().maxMemory() / 8).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
+    private val cache = object : LruCache<String, ImageBitmap>(maxBytes) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+    }
+
+    operator fun get(uri: String): ImageBitmap? = cache.get(uri)
+
+    operator fun set(uri: String, bitmap: ImageBitmap) {
+        cache.put(uri, bitmap)
+    }
+}
 private const val THUMBNAIL_PX = 360

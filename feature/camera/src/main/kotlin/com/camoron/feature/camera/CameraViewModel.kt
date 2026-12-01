@@ -148,6 +148,8 @@ data class CameraUiState(
     val lensBase: Float = 1f,
     val macroAvailable: Boolean = false,
     val macro: Boolean = false,
+    /** Modes this phone can really do on the open side; the others are not offered at all. */
+    val availableModes: Set<CaptureMode> = CaptureMode.entries.toSet(),
     /** The phone maker's own mode (Night or HDR) the open session runs, or null for the normal camera. */
     val activeExtension: CameraExtension? = null,
     /** A night photo is being taken: the user should hold still. */
@@ -454,7 +456,9 @@ class CameraViewModel @Inject constructor(
                 )
             }
             (profile.bestCamera(LensFacing.BACK) ?: profile.cameras.firstOrNull())?.let { select(it) }
-            settingsRepository.settings.collect { onSettingsChanged(it) }
+            // While taps of our own are still being saved, the store can echo an older value; the
+            // screen already shows the newest, so those echoes are skipped rather than flickering back.
+            settingsRepository.settings.collect { if (pendingSettingsWrites == 0) onSettingsChanged(it) }
         }
     }
 
@@ -666,6 +670,11 @@ class CameraViewModel @Inject constructor(
             if (_uiState.value.macro) {
                 _uiState.update { it.copy(macro = false) }
                 camera.setMacro(false)
+            }
+            // A mode the other side can't do (High-Res, Detail or Pro on many front cameras) falls
+            // back to Photo, so the session below opens straight into it.
+            if (_uiState.value.mode !in availableModes(profile, target, motionSensors())) {
+                _uiState.update { it.copy(mode = CaptureMode.PHOTO, portraitFocus = null) }
             }
             select(target)
             // The other side's camera is now the corner one.
@@ -1246,9 +1255,24 @@ class CameraViewModel @Inject constructor(
         return GeoStamp(point, place, System.currentTimeMillis())
     }
 
+    /**
+     * Top-bar taps take effect at once: the screen and camera follow the new setting straight away,
+     * and it is saved behind them, instead of every icon waiting for the save to finish.
+     */
     private fun updateCameraSettings(transform: (CameraSettings) -> CameraSettings) {
-        viewModelScope.launch { settingsRepository.update(transform) }
+        pendingSettingsWrites++
+        viewModelScope.launch {
+            try {
+                onSettingsChanged(transform(_uiState.value.cameraSettings))
+                settingsRepository.update(transform)
+            } finally {
+                pendingSettingsWrites--
+            }
+        }
     }
+
+    /** Settings changes made here that are still being saved. Touched only on the main thread. */
+    private var pendingSettingsWrites = 0
 
     private suspend fun onSettingsChanged(next: CameraSettings, initial: Boolean = false) {
         val previous = _uiState.value.cameraSettings
@@ -1319,12 +1343,15 @@ class CameraViewModel @Inject constructor(
                 zoomRatio = zoom,
                 lensBase = base,
                 macroAvailable = capabilities.lensFacing == LensFacing.BACK && sameSide.any { camera -> camera.offersMacro },
+                availableModes = availableModes(profile, capabilities, motionSensors()),
                 activeExtension = extension,
             )
         }
         // If the surface is already the right size the UI will not resize it, so open directly.
         openIfReady()
     }
+
+    private fun motionSensors() = MotionSensors(rotation = rotation.hasRotation, compass = rotation.hasCompass)
 
     private fun openIfReady() {
         val state = _uiState.value

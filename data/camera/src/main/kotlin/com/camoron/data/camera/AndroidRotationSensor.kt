@@ -27,6 +27,10 @@ internal class AndroidRotationSensor @Inject constructor(
     private val gyro: Sensor? = manager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
     private val compass: Sensor? = manager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
 
+    override val hasRotation: Boolean get() = gyro != null || compass != null
+
+    override val hasCompass: Boolean get() = compass != null
+
     private val matrix = FloatArray(9)
 
     @Volatile

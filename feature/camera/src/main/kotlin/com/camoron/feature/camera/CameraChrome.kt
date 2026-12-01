@@ -23,9 +23,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.camoron.feature.camera.Glass.glass
@@ -41,6 +43,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -102,6 +105,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.camoron.core.designsystem.Motion
 import com.camoron.domain.model.AspectRatioSetting
 import com.camoron.domain.model.FlashMode
 import com.camoron.domain.model.NightSetting
@@ -148,27 +152,29 @@ internal fun TopMenu(
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (!state.recording) {
+        MenuSlot(!state.recording) {
             TopMenuButton(stringResource(R.string.cd_settings), onSettings) {
                 MenuIcon(Icons.Filled.Settings, Color.White)
             }
         }
-        if (state.showFlashControl && state.mode.isVideo) {
-            val on = settings.flash == FlashMode.ON
-            TopMenuButton(stringResource(R.string.cd_light), onFlash, stringResource(if (on) R.string.option_on else R.string.option_off)) {
-                MenuIcon(if (on) Icons.Filled.FlashlightOn else Icons.Filled.FlashlightOff, if (on) MODE_SELECTED else Color.White)
-            }
-        } else if (state.showFlashControl) {
-            val (icon, label) = when (settings.flash) {
-                FlashMode.OFF -> Icons.Filled.FlashOff to R.string.option_off
-                FlashMode.AUTO -> Icons.Filled.FlashAuto to R.string.option_auto
-                FlashMode.ON -> Icons.Filled.FlashOn to R.string.option_on
-            }
-            TopMenuButton(stringResource(R.string.cd_flash), onFlash, stringResource(label)) {
-                MenuIcon(icon, if (settings.flash == FlashMode.ON) MODE_SELECTED else Color.White)
+        MenuSlot(state.showFlashControl) {
+            if (state.mode.isVideo) {
+                val on = settings.flash == FlashMode.ON
+                TopMenuButton(stringResource(R.string.cd_light), onFlash, stringResource(if (on) R.string.option_on else R.string.option_off)) {
+                    MenuIcon(if (on) Icons.Filled.FlashlightOn else Icons.Filled.FlashlightOff, if (on) MODE_SELECTED else Color.White)
+                }
+            } else {
+                val (icon, label) = when (settings.flash) {
+                    FlashMode.OFF -> Icons.Filled.FlashOff to R.string.option_off
+                    FlashMode.AUTO -> Icons.Filled.FlashAuto to R.string.option_auto
+                    FlashMode.ON -> Icons.Filled.FlashOn to R.string.option_on
+                }
+                TopMenuButton(stringResource(R.string.cd_flash), onFlash, stringResource(label)) {
+                    MenuIcon(icon, if (settings.flash == FlashMode.ON) MODE_SELECTED else Color.White)
+                }
             }
         }
-        if (state.showPhotoControls) {
+        MenuSlot(state.showPhotoControls) {
             val (seconds, timerLabel) = when (settings.timer) {
                 TimerSetting.OFF -> null to R.string.option_off
                 TimerSetting.THREE -> "3" to R.string.timer_3s
@@ -191,7 +197,7 @@ internal fun TopMenu(
                 }
             }
         }
-        if (state.showAspectControl) {
+        MenuSlot(state.showAspectControl) {
             val (ratioLabel, frameShape) = when (settings.aspectRatio) {
                 AspectRatioSetting.RATIO_3_4 -> R.string.ratio_3_4 to (18.dp to 24.dp)
                 AspectRatioSetting.RATIO_9_16 -> R.string.ratio_9_16 to (16.dp to 28.dp)
@@ -202,21 +208,21 @@ internal fun TopMenu(
                 FrameGlyph(ratioText, frameShape.first, frameShape.second)
             }
         }
-        if (state.showGeotagControl) {
+        MenuSlot(state.showGeotagControl) {
             val on = settings.geotag
             TopMenuButton(stringResource(R.string.cd_geotag), onGeotag, stringResource(if (on) R.string.option_on else R.string.option_off)) {
                 MenuIcon(if (on) Icons.Filled.LocationOn else Icons.Filled.LocationOff, if (on) MODE_SELECTED else Color.White)
             }
         }
         // Changing these reopens the camera, so they wait until a recording ends.
-        if (state.showResolutionControl && state.mode != CaptureMode.TIMELAPSE && !state.recording) {
+        MenuSlot(state.showResolutionControl && state.mode != CaptureMode.TIMELAPSE && !state.recording) {
             val uhd = settings.videoResolution == VideoResolution.UHD
             val label = stringResource(if (uhd) R.string.resolution_uhd else R.string.resolution_fhd)
             TopMenuButton(stringResource(R.string.cd_resolution), onResolution, label) {
                 TextGlyph(label, if (uhd) MODE_SELECTED else Color.White)
             }
         }
-        if (state.mode == CaptureMode.PANORAMA && !state.panoramaSweeping) {
+        MenuSlot(state.mode == CaptureMode.PANORAMA && !state.panoramaSweeping) {
             val vertical = state.panoramaVertical
             TopMenuButton(
                 stringResource(R.string.cd_panorama_direction),
@@ -226,7 +232,7 @@ internal fun TopMenu(
                 MenuIcon(if (vertical) Icons.Filled.SwapVert else Icons.Filled.SwapHoriz, if (vertical) MODE_SELECTED else Color.White)
             }
         }
-        if (state.mode == CaptureMode.SKY) {
+        MenuSlot(state.mode == CaptureMode.SKY) {
             val (sizeLabel, sizeGlyph) = when (settings.skyObjectSize) {
                 SkyObjectSize.NORMAL -> R.string.sky_size_normal to "S"
                 SkyObjectSize.LARGE -> R.string.sky_size_large to "L"
@@ -235,18 +241,20 @@ internal fun TopMenu(
             TopMenuButton(stringResource(R.string.cd_sky_size), onSkySize, stringResource(sizeLabel)) {
                 TextGlyph(sizeGlyph, if (settings.skyObjectSize == SkyObjectSize.NORMAL) Color.White else MODE_SELECTED)
             }
+        }
+        MenuSlot(state.mode == CaptureMode.SKY) {
             val music = settings.skyMusic
             TopMenuButton(stringResource(R.string.cd_sky_music), onSkyMusic, stringResource(if (music) R.string.option_on else R.string.option_off)) {
                 MenuIcon(if (music) Icons.Filled.MusicNote else Icons.Filled.MusicOff, if (music) MODE_SELECTED else Color.White)
             }
         }
-        if (state.mode == CaptureMode.TIMELAPSE && !state.recording) {
+        MenuSlot(state.mode == CaptureMode.TIMELAPSE && !state.recording) {
             val label = stringResource(R.string.timelapse_speed, settings.timelapseSpeed.factor)
             TopMenuButton(stringResource(R.string.cd_timelapse_speed), onTimelapseSpeed, label) {
                 TextGlyph(label, Color.White)
             }
         }
-        if (state.showNightControl) {
+        MenuSlot(state.showNightControl) {
             val nightLabel = when (settings.night) {
                 NightSetting.OFF -> R.string.option_off
                 NightSetting.AUTO -> R.string.option_auto
@@ -274,6 +282,22 @@ internal fun TopMenu(
         ) {
             MenuIcon(Icons.Filled.AutoAwesome, if (settings.enhance) MODE_SELECTED else Color.White)
         }
+    }
+}
+
+/**
+ * One top-bar button that is only there in some modes. It slides open and fades in when it
+ * appears, and closes the same way, so the bar's other icons glide to their new places instead
+ * of jumping.
+ */
+@Composable
+private fun RowScope.MenuSlot(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(Motion.quick()) + expandHorizontally(Motion.quick(), expandFrom = Alignment.CenterHorizontally),
+        exit = fadeOut(Motion.quick()) + shrinkHorizontally(Motion.quick(), shrinkTowards = Alignment.CenterHorizontally),
+    ) {
+        content()
     }
 }
 
@@ -527,6 +551,7 @@ internal fun ModeCarousel(
     selected: CaptureMode,
     onSelect: (CaptureMode) -> Unit,
     onDocumentPages: (List<Uri>) -> Unit = {},
+    available: Set<CaptureMode> = CaptureMode.entries.toSet(),
 ) {
     val listState = rememberLazyListState()
     val haptics = rememberHaptics()
@@ -535,7 +560,7 @@ internal fun ModeCarousel(
     val scanQr = rememberQrScanner { scannedCode = it }
     val scanDocument = rememberDocumentScanner(onDocumentPages)
     scannedCode?.let { QrResultDialog(it, onDismiss = { scannedCode = null }) }
-    val entries = modeRowEntries(selected)
+    val entries = modeRowEntries(selected, available)
     val index = entries.indexOf(selected)
     if (moreOpen) {
         MoreModesSheet(
@@ -546,6 +571,7 @@ internal fun ModeCarousel(
                 onSelect(mode)
             },
             onDismiss = { moreOpen = false },
+            available = available,
             tools = listOf(
                 MoreTool(R.string.tool_qr, Icons.Filled.QrCodeScanner) {
                     moreOpen = false

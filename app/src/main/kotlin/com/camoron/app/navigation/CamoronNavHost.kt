@@ -5,8 +5,6 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -41,6 +39,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.camoron.app.R
+import com.camoron.core.designsystem.Motion
 import com.camoron.core.designsystem.Spotlight
 import com.camoron.core.designsystem.SpotlightNavBar
 import com.camoron.core.designsystem.SpotlightNavHandle
@@ -114,8 +113,8 @@ fun CamoronNavHost(startOnCamera: Boolean, editUri: String? = null) {
             startDestination = start,
             // Quick, short moves between screens, like the phone's own apps; the library default is a slow 0.7 s fade.
             enterTransition = { enter(AnimatedContentTransitionScope.SlideDirection.Start) },
-            exitTransition = { fadeOut(tween(SCREEN_MS)) },
-            popEnterTransition = { fadeIn(tween(SCREEN_MS)) },
+            exitTransition = { fadeOut(Motion.standard()) },
+            popEnterTransition = { fadeIn(Motion.standard()) },
             popExitTransition = { exit(AnimatedContentTransitionScope.SlideDirection.End) },
         ) {
             composable<OnboardingRoute> {
@@ -232,8 +231,8 @@ private fun CamoronTabBar(
         }
         AnimatedVisibility(
             visible = showBar,
-            enter = fadeIn(tween(BAR_MS)) + slideInVertically(tween(BAR_MS)) { it / 2 },
-            exit = fadeOut(tween(BAR_MS)) + slideOutVertically(tween(BAR_MS)) { it / 2 },
+            enter = fadeIn(Motion.standard()) + slideInVertically(Motion.standard()) { it / 2 },
+            exit = fadeOut(Motion.standard()) + slideOutVertically(Motion.standard()) { it / 2 },
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             SpotlightNavBar(
@@ -248,8 +247,8 @@ private fun CamoronTabBar(
         }
         AnimatedVisibility(
             visible = showHandle,
-            enter = fadeIn(tween(BAR_MS)),
-            exit = fadeOut(tween(BAR_MS)),
+            enter = fadeIn(Motion.standard()),
+            exit = fadeOut(Motion.standard()),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             SpotlightNavHandle(
@@ -261,18 +260,16 @@ private fun CamoronTabBar(
     }
 }
 
-private const val BAR_MS = 240
 private val BAR_MARGIN = 12.dp
 
 /** How much of a tab screen's bottom the floating bar covers, above the system navigation bar. */
 private val TAB_BAR_SPACE = Spotlight.BarHeight + BAR_MARGIN * 2
 
-private const val SCREEN_MS = 220
 
 /** A new screen fades in while sliding a short way in from the side. */
 private fun AnimatedContentTransitionScope<*>.enter(towards: AnimatedContentTransitionScope.SlideDirection): EnterTransition =
-    fadeIn(tween(SCREEN_MS)) + slideIntoContainer(towards, tween(SCREEN_MS, easing = FastOutSlowInEasing)) { it / 10 }
+    fadeIn(Motion.standard()) + slideIntoContainer(towards, Motion.standard()) { it / 10 }
 
 /** Going back, the screen fades out while sliding a short way back out. */
 private fun AnimatedContentTransitionScope<*>.exit(towards: AnimatedContentTransitionScope.SlideDirection): ExitTransition =
-    fadeOut(tween(SCREEN_MS)) + slideOutOfContainer(towards, tween(SCREEN_MS, easing = FastOutSlowInEasing)) { it / 10 }
+    fadeOut(Motion.standard()) + slideOutOfContainer(towards, Motion.standard()) { it / 10 }
