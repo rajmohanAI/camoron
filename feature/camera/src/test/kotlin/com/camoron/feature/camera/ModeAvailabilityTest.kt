@@ -21,6 +21,7 @@ class ModeAvailabilityTest {
         exposureTimeRangeNs = null,
         exposureCompensationRange = 0..0,
         whiteBalancePresets = setOf(WhiteBalancePreset.AUTO),
+        supportsManualWhiteBalance = false,
         supportsRaw = false,
     )
 
