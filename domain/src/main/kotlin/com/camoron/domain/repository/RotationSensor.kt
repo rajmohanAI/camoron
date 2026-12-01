@@ -5,6 +5,12 @@ import kotlin.math.asin
 
 /** Which way the phone is pointing: for sweeping a panorama, and for Sky view. */
 interface RotationSensor {
+    /** The phone has a sensor that follows it turning (gyroscope-based or compass-based). */
+    val hasRotation: Boolean get() = true
+
+    /** The phone can tell which way north is (a magnetometer-backed rotation vector), as Sky view needs. */
+    val hasCompass: Boolean get() = true
+
     /**
      * Starts listening; returns false when the phone has no sensor for it. With [compass] the
      * readings are tied to north (using the magnetometer), which Sky view needs; without, they only

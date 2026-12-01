@@ -36,6 +36,24 @@ enum class ProPreset {
     ;
 
     /**
+     * The preset changes something on [capabilities]: the shutter-based ones need manual ISO and
+     * shutter, the others exposure compensation or white balance. Presets that would only fall
+     * back to Auto are not offered.
+     */
+    fun appliesTo(capabilities: CameraCapabilities): Boolean {
+        val manual = capabilities.supportsManualSensor
+        val ev = capabilities.supports(ManualControl.EXPOSURE_COMPENSATION)
+        val wb = capabilities.supports(ManualControl.WHITE_BALANCE)
+        return when (this) {
+            AUTO -> true
+            PROGRAM -> ev || wb
+            SHUTTER, MANUAL, SPORTS, NIGHT -> manual
+            PORTRAIT -> ev
+            LANDSCAPE -> manual || WhiteBalancePreset.DAYLIGHT in capabilities.whiteBalancePresets
+        }
+    }
+
+    /**
      * The Pro settings this preset starts from, given what the camera can do and the [live]
      * exposure the camera is using now (to match the brightness of the scene), keeping the user's
      * [current] exposure compensation and white balance where the preset leaves them alone.

@@ -72,4 +72,11 @@ class ProPresetTest {
             assertThat(preset.settings(legacyCamera(), live, tweaked).isManualExposure).isFalse()
         }
     }
+
+    @Test
+    fun `a camera without manual exposure is offered only the presets that change something`() {
+        val offered = ProPreset.entries.filter { it.appliesTo(legacyCamera()) }
+        assertThat(offered).containsExactly(ProPreset.AUTO)
+        assertThat(ProPreset.entries.filter { it.appliesTo(fullCamera()) }).containsExactlyElementsIn(ProPreset.entries)
+    }
 }

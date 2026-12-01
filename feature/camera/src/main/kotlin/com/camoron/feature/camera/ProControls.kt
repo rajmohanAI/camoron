@@ -109,7 +109,7 @@ internal fun ProControls(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            ProPreset.entries.forEach { preset ->
+            ProPreset.entries.filter { it.appliesTo(capabilities) }.forEach { preset ->
                 val (short, long) = preset.labels()
                 val name = stringResource(long)
                 FilterChip(
@@ -136,14 +136,14 @@ internal fun ProControls(
                     else -> HistogramView(histogram, Modifier.fillMaxSize())
                 }
             }
-            FilterChip(
-                selected = rawEnabled && capabilities.supportsRaw,
-                onClick = { viewModel.setRawEnabled(!rawEnabled) },
-                enabled = capabilities.supportsRaw,
-                label = {
-                    Text(stringResource(if (capabilities.supportsRaw) R.string.raw_label else R.string.raw_unsupported))
-                },
-            )
+            // RAW is only offered on cameras that can deliver it.
+            if (capabilities.supportsRaw) {
+                FilterChip(
+                    selected = rawEnabled,
+                    onClick = { viewModel.setRawEnabled(!rawEnabled) },
+                    label = { Text(stringResource(R.string.raw_label)) },
+                )
+            }
             if (open != null) {
                 IconButton(onClick = { open = null }, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Filled.ExpandMore, contentDescription = stringResource(R.string.cd_hide_dials))
@@ -155,11 +155,13 @@ internal fun ProControls(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            listOf(
-                ProDial.ISO to "${stringResource(R.string.control_iso)} $isoText",
-                ProDial.SHUTTER to "${stringResource(R.string.control_shutter)} $shutterText",
-                ProDial.EV to "${stringResource(R.string.control_ev)} $evText",
-                ProDial.WB to "${stringResource(R.string.control_wb)} $wbText",
+            // Only the dials this camera lets the user set; the rest are not shown at all.
+            listOfNotNull(
+                (ProDial.ISO to "${stringResource(R.string.control_iso)} $isoText").takeIf { capabilities.supports(ManualControl.ISO) },
+                (ProDial.SHUTTER to "${stringResource(R.string.control_shutter)} $shutterText")
+                    .takeIf { capabilities.supports(ManualControl.SHUTTER_SPEED) },
+                (ProDial.EV to "${stringResource(R.string.control_ev)} $evText").takeIf { evSupported },
+                (ProDial.WB to "${stringResource(R.string.control_wb)} $wbText").takeIf { capabilities.supports(ManualControl.WHITE_BALANCE) },
             ).forEach { (dial, text) ->
                 FilterChip(
                     selected = open == dial,

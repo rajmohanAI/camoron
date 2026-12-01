@@ -75,7 +75,10 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState()),
         ) {
             val s = state.settings
-            SwitchRow(R.string.selfie_mirror, R.string.selfie_mirror_desc, s.selfieMirror, viewModel::setSelfieMirror)
+            // Options the phone's cameras can't use are left out rather than shown switched off.
+            if (state.showSelfieMirror) {
+                SwitchRow(R.string.selfie_mirror, R.string.selfie_mirror_desc, s.selfieMirror, viewModel::setSelfieMirror)
+            }
             SwitchRow(
                 title = R.string.shutter_sound,
                 description = if (state.shutterSoundLocked) R.string.shutter_sound_locked else R.string.shutter_sound_desc,
@@ -83,13 +86,17 @@ fun SettingsScreen(
                 onChange = viewModel::setShutterSound,
                 enabled = !state.shutterSoundLocked,
             )
-            SwitchRow(
-                R.string.af_tracking,
-                R.string.af_tracking_desc,
-                s.autoFocusTracking,
-                viewModel::setAutoFocusTracking,
-            )
-            SwitchRow(R.string.phone_hdr, R.string.phone_hdr_desc, s.phoneHdr, viewModel::setPhoneHdr)
+            if (state.showAfTracking) {
+                SwitchRow(
+                    R.string.af_tracking,
+                    R.string.af_tracking_desc,
+                    s.autoFocusTracking,
+                    viewModel::setAutoFocusTracking,
+                )
+            }
+            if (state.showPhoneHdr) {
+                SwitchRow(R.string.phone_hdr, R.string.phone_hdr_desc, s.phoneHdr, viewModel::setPhoneHdr)
+            }
             SwitchRow(
                 R.string.geotag,
                 R.string.geotag_desc,

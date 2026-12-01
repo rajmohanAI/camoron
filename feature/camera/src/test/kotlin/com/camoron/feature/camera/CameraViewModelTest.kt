@@ -761,6 +761,22 @@ class CameraViewModelTest {
     }
 
     @Test
+    fun `switching to a front camera that can't do the mode goes back to photo`() = runTest {
+        val basicFront = front.copy(isoRange = null, exposureTimeRangeNs = null, exposureCompensationRange = 0..0, supportsRaw = false)
+        controller.all = listOf(back, basicFront)
+        val vm = viewModel()
+        vm.onSurfaceReady(Target(1440, 1080))
+        assertThat(vm.uiState.value.availableModes).contains(CaptureMode.PRO)
+        vm.setMode(CaptureMode.PRO)
+
+        vm.switchCamera()
+        assertThat(vm.uiState.value.selectedCamera?.cameraId).isEqualTo(basicFront.cameraId)
+        assertThat(vm.uiState.value.mode).isEqualTo(CaptureMode.PHOTO)
+        assertThat(vm.uiState.value.availableModes).doesNotContain(CaptureMode.PRO)
+        assertThat(controller.openedWithRaw.last()).isFalse()
+    }
+
+    @Test
     fun `dual says so where the phone won't run both cameras`() = runTest {
         val vm = viewModel()
         vm.onSurfaceReady(Target(1440, 1080))
