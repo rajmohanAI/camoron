@@ -26,10 +26,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Unit tests
-        run: ./gradlew testDebugUnitTest :app:testTesterUnitTest :domain:test :engine:test --stacktrace
+        run: ./gradlew testDebugUnitTest :app:testAutotestUnitTest :domain:test :engine:test --stacktrace
 
       - name: Assemble debug, fast and tester APKs
-        run: ./gradlew assembleDebug assembleFast assembleTester --stacktrace
+        run: ./gradlew assembleDebug assembleFast assembleAutotest --stacktrace
 
       - name: Android lint
         run: ./gradlew :app:lintDebug
@@ -55,7 +55,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: camoron-tester-apk
-          path: app/build/outputs/apk/tester/*.apk
+          path: app/build/outputs/apk/autotest/*.apk
 
       # Every build of main replaces the "latest-dev" pre-release, so these links always serve the newest APKs:
       # https://github.com/rajmohanAI/camoron/releases/download/latest-dev/camoron.apk (fast, for trying out)
@@ -68,7 +68,7 @@ jobs:
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk camoron-debug.apk
           cp app/build/outputs/apk/fast/app-fast.apk camoron.apk
-          cp app/build/outputs/apk/tester/app-tester.apk camoron-tester.apk
+          cp app/build/outputs/apk/autotest/app-autotest.apk camoron-tester.apk
           notes="Builds of ${GITHUB_SHA::7} from main. camoron.apk is optimised for trying on a phone; camoron-debug.apk is for debugging; camoron-tester.apk is Camoron Tester, which installs beside Camoron and runs every camera mode by itself on a tripod, then shares a report."
           # Move the tag instead of deleting it: deleting a release's tag and recreating it straight
           # away can leave the new release as an untagged draft, whose download link is a 404.

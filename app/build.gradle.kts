@@ -56,8 +56,8 @@ android {
         }
         // "Camoron Tester": a separate app (installs beside Camoron) that opens on a self-running
         // test of every camera mode the phone offers, then shares a report with the photos taken.
-        // Its own code lives in src/tester.
-        create("tester") {
+        // Its own code lives in src/autotest. (Build type names can't start with "test".)
+        create("autotest") {
             initWith(getByName("fast"))
             applicationIdSuffix = ".tester"
             versionNameSuffix = "-tester"
