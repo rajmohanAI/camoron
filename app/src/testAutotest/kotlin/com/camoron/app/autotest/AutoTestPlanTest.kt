@@ -1,0 +1,87 @@
+package com.camoron.app.autotest
+
+import com.camoron.domain.model.CameraCapabilities
+import com.camoron.domain.model.HardwareLevel
+import com.camoron.domain.model.LensFacing
+import com.camoron.domain.model.PixelSize
+import com.camoron.domain.model.VideoResolution
+import com.camoron.domain.model.ZoomPreset
+import com.camoron.feature.camera.CaptureMode
+import com.google.common.truth.Truth.assertThat
+import org.junit.Test
+
+class AutoTestPlanTest {
+
+    private fun camera(facing: LensFacing, raw: Boolean = false, flash: Boolean = false, uhd: Boolean = false) = CameraCapabilities(
+        cameraId = if (facing == LensFacing.BACK) "0" else "1",
+        lensFacing = facing,
+        hardwareLevel = HardwareLevel.FULL,
+        sensorSize = PixelSize(4000, 3000),
+        maxJpegSize = PixelSize(4000, 3000),
+        isoRange = null,
+        exposureTimeRangeNs = null,
+        exposureCompensationRange = null,
+        exposureCompensationStep = 0f,
+        whiteBalancePresets = emptySet(),
+        supportsManualWhiteBalance = false,
+        supportsRaw = raw,
+        supportsTapToFocus = true,
+        hasLensDistortionCalibration = false,
+        hasFlash = flash,
+        videoResolutions = if (uhd) setOf(VideoResolution.FHD, VideoResolution.UHD) else setOf(VideoResolution.FHD),
+    )
+
+    @Test
+    fun `hidden modes get no steps`() {
+        val available = setOf(CaptureMode.PHOTO, CaptureMode.VIDEO)
+        val steps = AutoTestPlan.stepsFor(LensFacing.BACK, available, camera(LensFacing.BACK), emptyList())
+        assertThat(steps.map { it.mode }.toSet()).isEqualTo(available)
+    }
+
+    @Test
+    fun `every offered mode is tested`() {
+        val all = CaptureMode.entries.toSet()
+        val steps = AutoTestPlan.stepsFor(LensFacing.BACK, all, camera(LensFacing.BACK, raw = true, flash = true, uhd = true), emptyList())
+        assertThat(steps.map { it.mode }.toSet()).isEqualTo(all)
+        assertThat(AutoTestPlan.ORDER.toSet()).isEqualTo(all)
+    }
+
+    @Test
+    fun `step ids are unique and file-name safe`() {
+        val presets = listOf(ZoomPreset(0.5f, "2", 1f), ZoomPreset(1f, "0", 1f), ZoomPreset(2f, "0", 2f))
+        val steps = AutoTestPlan.stepsFor(LensFacing.BACK, CaptureMode.entries.toSet(), camera(LensFacing.BACK, raw = true, flash = true, uhd = true), presets)
+        assertThat(steps.map { it.id }).containsNoDuplicates()
+        steps.forEach { assertThat(it.id).matches("[a-z0-9_-]+") }
+    }
+
+    @Test
+    fun `zoom buttons other than 1x each get a photo`() {
+        val presets = listOf(ZoomPreset(0.5f, "2", 1f), ZoomPreset(1f, "0", 1f), ZoomPreset(2f, "0", 2f))
+        val steps = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.PHOTO), camera(LensFacing.BACK), presets)
+        val zooms = steps.mapNotNull { (it.setup as? StepSetup.Zoom)?.preset?.label }
+        assertThat(zooms).containsExactly(0.5f, 2f)
+    }
+
+    @Test
+    fun `4K and RAW only where the camera has them`() {
+        val modes = setOf(CaptureMode.VIDEO, CaptureMode.PRO)
+        val plain = AutoTestPlan.stepsFor(LensFacing.BACK, modes, camera(LensFacing.BACK), emptyList())
+        assertThat(plain.map { it.setup }).containsNoneOf(StepSetup.Uhd, StepSetup.Raw)
+        val rich = AutoTestPlan.stepsFor(LensFacing.BACK, modes, camera(LensFacing.BACK, raw = true, uhd = true), emptyList())
+        assertThat(rich.map { it.setup }).containsAtLeast(StepSetup.Uhd, StepSetup.Raw)
+    }
+
+    @Test
+    fun `front camera gets screen flash but no back-only extras`() {
+        val steps = AutoTestPlan.stepsFor(LensFacing.FRONT, setOf(CaptureMode.PHOTO), camera(LensFacing.FRONT), emptyList())
+        assertThat(steps.any { it.setup is StepSetup.Flash }).isTrue()
+        assertThat(steps.none { it.setup is StepSetup.Aspect || it.setup == StepSetup.Timer3s || it.setup == StepSetup.Macro }).isTrue()
+        assertThat(steps.all { it.id.startsWith("front-") }).isTrue()
+    }
+
+    @Test
+    fun `video steps record for a set time`() {
+        val steps = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.VIDEO, CaptureMode.TIMELAPSE), camera(LensFacing.BACK), emptyList())
+        assertThat(steps.all { it.action == TestAction.VIDEO && it.recordSeconds > 0 }).isTrue()
+    }
+}

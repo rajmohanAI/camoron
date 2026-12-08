@@ -1,0 +1,437 @@
+package com.camoron.app.autotest
+
+import android.os.SystemClock
+import com.camoron.core.common.DiagnosticLog
+import com.camoron.domain.model.CameraSettings
+import com.camoron.domain.model.CameraState
+import com.camoron.domain.model.LensFacing
+import com.camoron.domain.model.ManualSettings
+import com.camoron.domain.model.PhotoAdjustments
+import com.camoron.domain.model.ProPreset
+import com.camoron.domain.model.VideoResolution
+import com.camoron.feature.camera.CameraEvent
+import com.camoron.feature.camera.CameraUiState
+import com.camoron.feature.camera.CameraViewModel
+import com.camoron.feature.camera.CaptureMode
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+
+data class AutoTestProgress(
+    val done: Int,
+    val total: Int,
+    val current: String,
+    val passed: Int,
+    val failed: Int,
+)
+
+private class StepFailure(message: String) : Exception(message)
+
+/**
+ * Drives the camera screen's [vm] through every mode this phone offers, on the back and then the
+ * front camera, exactly as the buttons would: switches mode, sets each option, presses the
+ * shutter and waits for the photo or video to be saved. Each step's result goes to [run] as soon
+ * as it is known.
+ */
+class AutoTestRunner(
+    private val vm: CameraViewModel,
+    private val run: AutoTestRun,
+    private val onProgress: (AutoTestProgress) -> Unit,
+) {
+    private val state: CameraUiState get() = vm.uiState.value
+    private var done = 0
+    private var total = 0
+    private var passed = 0
+    private var failed = 0
+    private lateinit var initialSettings: CameraSettings
+
+    suspend fun run() {
+        report("Waiting for the camera")
+        if (!awaitPreview(OPEN_TIMEOUT_MS)) {
+            record(
+                StepResult("camera-open", "Camera opens", "BACK", "PHOTO", StepStatus.FAIL, "The camera didn't open in ${OPEN_TIMEOUT_MS / 1000}s: ${state.cameraState}"),
+            )
+            return
+        }
+        initialSettings = state.cameraSettings
+        val sides = buildList {
+            add(LensFacing.BACK)
+            if (state.canSwitchCamera) add(LensFacing.FRONT)
+        }
+        // A first guess at the length, so the progress bar means something; fixed once the front is open.
+        total = sides.size * ESTIMATED_STEPS_PER_SIDE
+        for ((index, facing) in sides.withIndex()) {
+            if (!openSide(facing)) continue
+            val camera = state.selectedCamera
+            val available = state.availableModes
+            val presets = state.zoomPresets.filter { it.cameraId.isNotEmpty() }
+            run.addSide(
+                SideSummary(
+                    facing = facing.name,
+                    cameraId = camera?.cameraId.orEmpty(),
+                    available = AutoTestPlan.ORDER.filter { it in available }.map(AutoTestPlan::modeName),
+                    hidden = CaptureMode.entries.filter { it !in available }.map(AutoTestPlan::modeName),
+                    zoomButtons = presets.map { "${AutoTestPlan.zoomLabel(it.label)} (camera ${it.cameraId}, zoom ${it.zoomRatio})" },
+                    capabilities = camera.toString(),
+                ),
+            )
+            val steps = AutoTestPlan.stepsFor(facing, available, camera, presets)
+            val remainingSides = sides.size - index - 1
+            total = done + steps.size + remainingSides * ESTIMATED_STEPS_PER_SIDE
+            for (step in steps) runStep(step)
+        }
+        report("Putting the camera back")
+        runCatching { restore() }
+    }
+
+    private suspend fun openSide(facing: LensFacing): Boolean {
+        report("Opening the ${facing.name.lowercase()} camera")
+        if (state.mode != CaptureMode.PHOTO) {
+            vm.setMode(CaptureMode.PHOTO)
+            awaitPreview(OPEN_TIMEOUT_MS)
+        }
+        if (state.selectedCamera?.lensFacing != facing) {
+            vm.switchCamera()
+            val switched = withTimeoutOrNull(OPEN_TIMEOUT_MS) {
+                vm.uiState.first { it.selectedCamera?.lensFacing == facing && it.cameraState is CameraState.Previewing }
+            } != null
+            if (!switched) {
+                record(StepResult("${facing.name.lowercase()}-open", "Switch to the ${facing.name.lowercase()} camera", facing.name, "PHOTO", StepStatus.FAIL, "Didn't switch: ${state.cameraState}"))
+                return false
+            }
+        }
+        delay(SETTLE_MS)
+        return awaitPreview(OPEN_TIMEOUT_MS)
+    }
+
+    private suspend fun runStep(step: TestStep) {
+        report(step.title)
+        run.startStep(step.title)
+        val logMark = DiagnosticLog.entries().firstOrNull()
+        val started = SystemClock.elapsedRealtime()
+        var status = StepStatus.PASS
+        var message = ""
+        var uri: String? = null
+        var cameraNote = ""
+        try {
+            withTimeout(stepBudget(step)) {
+                enterMode(step.mode)
+                val applied = step.setup?.let { apply(it) } ?: true
+                if (!applied) {
+                    status = StepStatus.SKIPPED
+                    message = "The camera wouldn't take this setting"
+                } else {
+                    awaitPreview(OPEN_TIMEOUT_MS)
+                    delay(SETTLE_MS)
+                    cameraNote = describeCamera()
+                    val outcome = when (step.action) {
+                        TestAction.PHOTO -> takePhoto(step)
+                        TestAction.VIDEO -> recordVideo(step)
+                        TestAction.PANORAMA -> sweepPanorama()
+                    }
+                    status = outcome.first
+                    message = outcome.second
+                    uri = outcome.third
+                }
+            }
+        } catch (e: CancellationException) {
+            if (e is kotlinx.coroutines.TimeoutCancellationException) {
+                status = StepStatus.FAIL
+                message = "Timed out after ${stepBudget(step) / 1000}s (${describeState()})"
+            } else {
+                // Stopped by the user: note it and stop.
+                record(StepResult(step.id, step.title, step.facing.name, step.mode.name, StepStatus.SKIPPED, "Test stopped", camera = cameraNote))
+                withContext(NonCancellable) { withTimeoutOrNull(SAVE_TIMEOUT_MS) { recover() } }
+                throw e
+            }
+        } catch (e: StepFailure) {
+            status = StepStatus.FAIL
+            message = e.message.orEmpty()
+        } catch (e: Exception) {
+            status = StepStatus.FAIL
+            message = "${e.javaClass.simpleName}: ${e.message}"
+        }
+        recover()
+        runCatching { step.setup?.let { undo(it) } }
+        val problems = DiagnosticLog.entries().takeWhile { it != logMark }.filter { it.contains(" ! ") }.reversed()
+        record(
+            StepResult(
+                id = step.id,
+                title = step.title,
+                facing = step.facing.name,
+                mode = step.mode.name,
+                status = status,
+                message = message,
+                durationMs = SystemClock.elapsedRealtime() - started,
+                uri = uri,
+                camera = cameraNote,
+                problems = problems,
+            ),
+        )
+    }
+
+    private suspend fun enterMode(mode: CaptureMode) {
+        if (state.mode == mode) return
+        vm.setMode(mode)
+        withTimeoutOrNull(SETTING_TIMEOUT_MS) { vm.uiState.first { it.mode == mode } }
+            ?: throw StepFailure("Couldn't switch to ${AutoTestPlan.modeName(mode)} (${describeState()})")
+        // Some modes reopen the camera with a different session.
+        delay(SHORT_MS)
+        if (!awaitPreview(OPEN_TIMEOUT_MS)) throw StepFailure("The camera didn't reopen in ${AutoTestPlan.modeName(mode)}: ${state.cameraState}")
+    }
+
+    /** Waits until the camera is showing a preview and free to take a picture. */
+    private suspend fun awaitPreview(timeoutMs: Long): Boolean {
+        val ready = withTimeoutOrNull(timeoutMs) {
+            vm.uiState.first { it.cameraState is CameraState.Previewing && !it.isCapturing }
+        } != null
+        if (!ready && state.cameraState is CameraState.Error) {
+            // Same as the screen's Retry button.
+            vm.retryCamera()
+            return withTimeoutOrNull(timeoutMs) { vm.uiState.first { it.cameraState is CameraState.Previewing && !it.isCapturing } } != null
+        }
+        return ready
+    }
+
+    private suspend fun takePhoto(step: TestStep): Triple<StepStatus, String, String?> {
+        // Keep memory in check: let earlier photos finish saving first.
+        withTimeoutOrNull(SAVE_TIMEOUT_MS) { vm.uiState.first { it.photosSaving == 0 } }
+        vm.eventConsumed()
+        val pressed = SystemClock.elapsedRealtime()
+        vm.onShutter()
+        val event = withTimeoutOrNull(photoTimeout(step)) { vm.uiState.first { it.event != null }.event }
+        vm.eventConsumed()
+        val took = SystemClock.elapsedRealtime() - pressed
+        return when (event) {
+            is CameraEvent.Saved -> Triple(StepStatus.PASS, "Saved in ${took} ms", event.uri)
+            CameraEvent.CaptureFailed -> Triple(StepStatus.FAIL, "The app said the photo failed after ${took} ms", null)
+            null -> Triple(StepStatus.FAIL, "No photo after ${photoTimeout(step) / 1000}s (${describeState()})", null)
+            else -> Triple(StepStatus.FAIL, "Unexpected result: $event", null)
+        }
+    }
+
+    private suspend fun recordVideo(step: TestStep): Triple<StepStatus, String, String?> {
+        vm.eventConsumed()
+        vm.onShutter()
+        val started = withTimeoutOrNull(SETTING_TIMEOUT_MS * 2) { vm.uiState.first { it.recording || it.event != null } }
+        if (started == null) return Triple(StepStatus.FAIL, "Recording didn't start (${describeState()})", null)
+        if (!started.recording) {
+            vm.eventConsumed()
+            return Triple(StepStatus.FAIL, "Recording failed to start", null)
+        }
+        delay(step.recordSeconds * 1000L)
+        if (!state.recording) {
+            vm.eventConsumed()
+            return Triple(StepStatus.FAIL, "Recording stopped by itself before ${step.recordSeconds}s", null)
+        }
+        vm.onShutter()
+        val event = withTimeoutOrNull(SAVE_TIMEOUT_MS) { vm.uiState.first { it.event != null && !it.recording }.event }
+        vm.eventConsumed()
+        return when (event) {
+            is CameraEvent.Saved -> Triple(StepStatus.PASS, "Recorded ${step.recordSeconds}s and saved", event.uri)
+            CameraEvent.RecordingFailed -> Triple(StepStatus.FAIL, "The app said the recording failed", null)
+            null -> Triple(StepStatus.FAIL, "The video wasn't saved in ${SAVE_TIMEOUT_MS / 1000}s", null)
+            else -> Triple(StepStatus.FAIL, "Unexpected result: $event", null)
+        }
+    }
+
+    /** On a tripod the phone can't turn, so this checks the sweep starts and stops cleanly. */
+    private suspend fun sweepPanorama(): Triple<StepStatus, String, String?> {
+        vm.eventConsumed()
+        vm.onShutter()
+        val started = withTimeoutOrNull(SETTING_TIMEOUT_MS * 2) { vm.uiState.first { it.panoramaSweeping || it.event != null } }
+            ?: return Triple(StepStatus.FAIL, "The sweep didn't start", null)
+        if (!started.panoramaSweeping) {
+            val event = started.event
+            vm.eventConsumed()
+            return Triple(StepStatus.FAIL, "The sweep didn't start: $event (no rotation sensor reading?)", null)
+        }
+        delay(PANORAMA_HOLD_MS)
+        val frames = state.panoramaFrames ?: 0
+        vm.onShutter()
+        val event = withTimeoutOrNull(SAVE_TIMEOUT_MS) { vm.uiState.first { it.event != null && !it.panoramaSweeping }.event }
+        vm.eventConsumed()
+        return when (event) {
+            is CameraEvent.Saved -> Triple(StepStatus.PASS, "Stitched $frames+ frames and saved", event.uri)
+            CameraEvent.PanoramaTooShort -> Triple(StepStatus.INFO, "Started and stopped cleanly ($frames frame). Stitching needs a hand-held sweep", null)
+            CameraEvent.CaptureFailed -> Triple(StepStatus.FAIL, "The app said the panorama failed", null)
+            null -> Triple(StepStatus.FAIL, "The sweep didn't finish in ${SAVE_TIMEOUT_MS / 1000}s", null)
+            else -> Triple(StepStatus.FAIL, "Unexpected result: $event", null)
+        }
+    }
+
+    /** Applies [setup]; false when the camera wouldn't take it. */
+    private suspend fun apply(setup: StepSetup): Boolean = when (setup) {
+        is StepSetup.Flash -> cycleUntil({ it.flash == setup.mode }, vm::cycleFlash)
+        is StepSetup.Night -> cycleUntil({ it.night == setup.setting }, vm::cycleNight)
+        is StepSetup.Aspect -> cycleUntil({ it.aspectRatio == setup.ratio }, vm::cycleAspectRatio)
+        StepSetup.Timer3s -> cycleUntil({ it.timer.seconds == 3 }, vm::cycleTimer)
+        is StepSetup.Timelapse -> cycleUntil({ it.timelapseSpeed == setup.speed }, vm::cycleTimelapseSpeed)
+        StepSetup.Uhd -> cycleUntil({ it.videoResolution == VideoResolution.UHD }, vm::toggleVideoResolution)
+        StepSetup.EnhanceOff -> cycleUntil({ !it.enhance }, vm::toggleEnhance)
+        is StepSetup.Look -> {
+            vm.setLook(setup.look)
+            withTimeoutOrNull(SETTING_TIMEOUT_MS) { vm.uiState.first { it.cameraSettings.look == setup.look } } != null
+        }
+        is StepSetup.Zoom -> {
+            vm.selectZoomPreset(setup.preset)
+            withTimeoutOrNull(OPEN_TIMEOUT_MS) {
+                vm.uiState.first { it.selectedCamera?.cameraId == setup.preset.cameraId && it.cameraState is CameraState.Previewing }
+            } != null
+        }
+        StepSetup.Macro -> {
+            vm.toggleMacro()
+            withTimeoutOrNull(OPEN_TIMEOUT_MS) { vm.uiState.first { it.macro } } != null
+        }
+        is StepSetup.Pro -> {
+            vm.selectProPreset(setup.preset)
+            withTimeoutOrNull(SETTING_TIMEOUT_MS) { vm.uiState.first { it.proPreset == setup.preset } } != null
+        }
+        StepSetup.Raw -> {
+            vm.setRawEnabled(true)
+            delay(SHORT_MS)
+            state.rawActive
+        }
+        is StepSetup.Aperture -> {
+            vm.setPortraitAperture(setup.fNumber)
+            true
+        }
+    }
+
+    private suspend fun undo(setup: StepSetup) {
+        when (setup) {
+            is StepSetup.Flash, is StepSetup.Night, is StepSetup.Aspect, StepSetup.Timer3s, is StepSetup.Timelapse,
+            StepSetup.Uhd, StepSetup.EnhanceOff, is StepSetup.Look -> restoreSettings()
+            is StepSetup.Zoom -> {
+                state.zoomPresets.firstOrNull { it.label == 1f }?.let { vm.selectZoomPreset(it) }
+                delay(SHORT_MS)
+            }
+            StepSetup.Macro -> if (state.macro) vm.toggleMacro()
+            is StepSetup.Pro -> {
+                vm.selectProPreset(ProPreset.AUTO)
+                vm.updateSettings { ManualSettings.AUTO }
+            }
+            StepSetup.Raw -> vm.setRawEnabled(false)
+            is StepSetup.Aperture -> vm.setPortraitAperture(PhotoAdjustments.DEFAULT_APERTURE)
+        }
+        awaitPreview(OPEN_TIMEOUT_MS)
+    }
+
+    /** Puts the camera options back as they were before the test. */
+    private suspend fun restoreSettings() {
+        val start = initialSettings
+        cycleUntil({ it.flash == start.flash }, vm::cycleFlash)
+        cycleUntil({ it.night == start.night }, vm::cycleNight)
+        cycleUntil({ it.aspectRatio == start.aspectRatio }, vm::cycleAspectRatio)
+        cycleUntil({ it.timer == start.timer }, vm::cycleTimer)
+        cycleUntil({ it.timelapseSpeed == start.timelapseSpeed }, vm::cycleTimelapseSpeed)
+        cycleUntil({ it.videoResolution == start.videoResolution }, vm::toggleVideoResolution)
+        cycleUntil({ it.enhance == start.enhance }, vm::toggleEnhance)
+        if (state.cameraSettings.look != start.look) vm.setLook(start.look)
+    }
+
+    private suspend fun restore() {
+        recover()
+        if (state.macro) vm.toggleMacro()
+        vm.setRawEnabled(false)
+        vm.setMode(CaptureMode.PHOTO)
+        awaitPreview(OPEN_TIMEOUT_MS)
+        restoreSettings()
+        if (state.selectedCamera?.lensFacing == LensFacing.FRONT) vm.switchCamera()
+        awaitPreview(OPEN_TIMEOUT_MS)
+    }
+
+    /**
+     * Presses a cycling button (flash, timer and so on) until [wanted] holds, waiting for each
+     * press to land, as each one is saved in the background.
+     */
+    private suspend fun cycleUntil(wanted: (CameraSettings) -> Boolean, press: () -> Unit): Boolean {
+        repeat(MAX_CYCLES) {
+            if (wanted(state.cameraSettings)) return true
+            val before = state.cameraSettings
+            press()
+            withTimeoutOrNull(SETTING_TIMEOUT_MS) { vm.uiState.first { it.cameraSettings != before } } ?: return false
+            delay(SHORT_MS)
+        }
+        return wanted(state.cameraSettings)
+    }
+
+    /** Leaves no recording, sweep or countdown running after a failed step. */
+    private suspend fun recover() {
+        if (state.recording) {
+            vm.onShutter()
+            withTimeoutOrNull(SAVE_TIMEOUT_MS) { vm.uiState.first { !it.recording && !it.isCapturing } }
+        }
+        if (state.panoramaSweeping) {
+            vm.onShutter()
+            withTimeoutOrNull(SAVE_TIMEOUT_MS) { vm.uiState.first { !it.panoramaSweeping } }
+        }
+        if (state.countdown != null) vm.onShutter()
+        vm.eventConsumed()
+    }
+
+    private fun describeCamera(): String {
+        val s = state
+        return buildString {
+            append("camera ${s.selectedCamera?.cameraId}")
+            append(", zoom %.2fx".format(java.util.Locale.US, s.displayZoom))
+            s.previewSize?.let { append(", preview ${it.width}x${it.height}") }
+            s.activeExtension?.let { append(", maker mode $it") }
+            if (s.macro) append(", macro")
+            if (s.nightActive) append(", night")
+            if (s.burstFrames > 0) append(", ${s.burstFrames}-frame merge")
+            if (s.detailFrames > 0) append(", ${s.detailFrames} RAW frames")
+            if (s.rawActive) append(", RAW")
+            if (s.highResActive) append(", full sensor")
+            if (s.mode == CaptureMode.DUAL) append(if (s.dualOpen) ", second camera open" else ", second camera not open")
+            s.videoSpec?.let { append(", video ${it.kind} ${s.cameraSettings.videoResolution}") }
+            (s.cameraState as? CameraState.Previewing)?.liveExposure?.let {
+                append(", ISO ${it.iso}, ${it.exposureTimeNs / 1000} µs")
+            }
+        }
+    }
+
+    private fun describeState(): String = "camera ${state.cameraState::class.simpleName}, capturing ${state.isCapturing}, " +
+        "saving ${state.photosSaving}, recording ${state.recording}"
+
+    private fun record(result: StepResult) {
+        run.add(result)
+        done++
+        when (result.status) {
+            StepStatus.PASS, StepStatus.INFO -> passed++
+            StepStatus.FAIL -> failed++
+            StepStatus.SKIPPED -> Unit
+        }
+        report(if (result.status == StepStatus.FAIL) "Failed: ${result.title}" else result.title)
+    }
+
+    private fun report(current: String) = onProgress(AutoTestProgress(done, total.coerceAtLeast(done), current, passed, failed))
+
+    private fun stepBudget(step: TestStep): Long = when (step.action) {
+        TestAction.VIDEO -> step.recordSeconds * 1000L + 2 * SAVE_TIMEOUT_MS + 2 * OPEN_TIMEOUT_MS
+        TestAction.PANORAMA -> PANORAMA_HOLD_MS + SAVE_TIMEOUT_MS + 2 * OPEN_TIMEOUT_MS
+        TestAction.PHOTO -> photoTimeout(step) + SAVE_TIMEOUT_MS + 3 * OPEN_TIMEOUT_MS
+    }
+
+    private fun photoTimeout(step: TestStep): Long = when {
+        step.mode == CaptureMode.DETAIL || step.mode == CaptureMode.HIGHRES -> 120_000
+        step.setup is StepSetup.Night || step.setup == StepSetup.Raw || (step.setup as? StepSetup.Pro)?.preset == ProPreset.NIGHT -> 90_000
+        step.setup == StepSetup.Timer3s -> 50_000
+        else -> 45_000
+    }
+
+    private companion object {
+        const val OPEN_TIMEOUT_MS = 15_000L
+        const val SETTING_TIMEOUT_MS = 3_000L
+        const val SAVE_TIMEOUT_MS = 60_000L
+        const val SETTLE_MS = 1_500L
+        const val SHORT_MS = 400L
+        const val PANORAMA_HOLD_MS = 3_000L
+        const val MAX_CYCLES = 5
+        const val ESTIMATED_STEPS_PER_SIDE = 20
+    }
+}

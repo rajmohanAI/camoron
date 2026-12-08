@@ -22,6 +22,8 @@ android {
         versionCode = build
         versionName = "0.1.$build"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // The tester build hides the normal app's launcher icon behind its own Auto test screen.
+        manifestPlaceholders["mainLauncherCategory"] = "android.intent.category.LAUNCHER"
     }
 
     signingConfigs {
@@ -51,6 +53,17 @@ android {
             isShrinkResources = false
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
+        }
+        // "Camoron Tester": a separate app (installs beside Camoron) that opens on a self-running
+        // test of every camera mode the phone offers, then shares a report with the photos taken.
+        // Its own code lives in src/autotest. (Build type names can't start with "test".)
+        create("autotest") {
+            initWith(getByName("fast"))
+            applicationIdSuffix = ".tester"
+            versionNameSuffix = "-tester"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            manifestPlaceholders["mainLauncherCategory"] = "android.intent.category.DEFAULT"
         }
     }
 
@@ -102,4 +115,7 @@ dependencies {
     implementation(libs.androidx.exifinterface)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.truth)
 }

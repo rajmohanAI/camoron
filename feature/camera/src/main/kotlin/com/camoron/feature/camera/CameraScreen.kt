@@ -53,6 +53,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -124,6 +125,11 @@ fun CameraScreen(
     onOpenSettings: () -> Unit,
     onOpenPhoto: (String) -> Unit = {},
     viewModel: CameraViewModel = hiltViewModel(),
+    /**
+     * The tester build's self-running test, drawn over the camera and driving [viewModel] itself.
+     * While it is set, capture results are left for it to read (no toasts here).
+     */
+    autoTest: (@Composable BoxScope.(CameraViewModel) -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     // These change many times a second; they are passed down as lambdas and read only where they
@@ -160,6 +166,7 @@ fun CameraScreen(
     val recordingFailedText = stringResource(R.string.recording_failed)
     val panoramaShortText = stringResource(R.string.panorama_too_short)
     LaunchedEffect(state.event) {
+        if (autoTest != null) return@LaunchedEffect
         when (state.event) {
             // Like the phone's own camera, a saved photo just shows up in the thumbnail.
             is CameraEvent.Saved -> Unit
@@ -330,6 +337,7 @@ fun CameraScreen(
             }
 
             if (state.screenFlash) Box(Modifier.fillMaxSize().background(Color.White))
+            autoTest?.invoke(this, viewModel)
         }
     }
 }

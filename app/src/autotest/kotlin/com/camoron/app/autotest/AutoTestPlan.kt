@@ -1,0 +1,159 @@
+package com.camoron.app.autotest
+
+import com.camoron.domain.model.AspectRatioSetting
+import com.camoron.domain.model.CameraCapabilities
+import com.camoron.domain.model.FlashMode
+import com.camoron.domain.model.LensFacing
+import com.camoron.domain.model.NightSetting
+import com.camoron.domain.model.ProPreset
+import com.camoron.domain.model.ShotLook
+import com.camoron.domain.model.TimelapseSpeed
+import com.camoron.domain.model.VideoResolution
+import com.camoron.domain.model.ZoomPreset
+import com.camoron.feature.camera.CaptureMode
+
+/** What a test step does once its mode and settings are in place. */
+enum class TestAction { PHOTO, VIDEO, PANORAMA }
+
+/** One thing set up before a step's capture, and undone after it. */
+sealed interface StepSetup {
+    data class Flash(val mode: FlashMode) : StepSetup
+    data class Night(val setting: NightSetting) : StepSetup
+    data class Aspect(val ratio: AspectRatioSetting) : StepSetup
+    data class Look(val look: ShotLook) : StepSetup
+    data object EnhanceOff : StepSetup
+    data object Timer3s : StepSetup
+    data class Zoom(val preset: ZoomPreset) : StepSetup
+    data object Macro : StepSetup
+    data class Pro(val preset: ProPreset) : StepSetup
+    data object Raw : StepSetup
+    data class Aperture(val fNumber: Float) : StepSetup
+    data object Uhd : StepSetup
+    data class Timelapse(val speed: TimelapseSpeed) : StepSetup
+}
+
+data class TestStep(
+    /** Short and file-name safe, e.g. "back-photo-flash-on"; names the step's photo in the report. */
+    val id: String,
+    val title: String,
+    val facing: LensFacing,
+    val mode: CaptureMode,
+    val action: TestAction,
+    val setup: StepSetup? = null,
+    /** How long a video step records. */
+    val recordSeconds: Int = 0,
+)
+
+/**
+ * Builds the steps for one side (back or front) of the phone: every mode Camoron offers there
+ * ([available], which already leaves out what this phone can't do), each with the settings worth
+ * checking on this camera. Modes not in [available] get no step; the report lists them as hidden.
+ */
+object AutoTestPlan {
+
+    /** Order the modes are tested in: quick photos first, slow multi-frame and video last. */
+    val ORDER = listOf(
+        CaptureMode.PHOTO,
+        CaptureMode.PORTRAIT,
+        CaptureMode.GEOTAG,
+        CaptureMode.PRO,
+        CaptureMode.HIGHRES,
+        CaptureMode.DETAIL,
+        CaptureMode.DUAL,
+        CaptureMode.SKY,
+        CaptureMode.PANORAMA,
+        CaptureMode.VIDEO,
+        CaptureMode.CINEMATIC,
+        CaptureMode.SLOW_MOTION,
+        CaptureMode.TIMELAPSE,
+    )
+
+    const val VIDEO_SECONDS = 5
+    const val TIMELAPSE_SECONDS = 10
+
+    fun stepsFor(
+        facing: LensFacing,
+        available: Set<CaptureMode>,
+        camera: CameraCapabilities?,
+        zoomPresets: List<ZoomPreset>,
+    ): List<TestStep> {
+        val side = facing.name.lowercase()
+        val back = facing == LensFacing.BACK
+        val steps = mutableListOf<TestStep>()
+        fun add(mode: CaptureMode, suffix: String, title: String, action: TestAction = TestAction.PHOTO, setup: StepSetup? = null, seconds: Int = 0) {
+            steps += TestStep("$side-${mode.name.lowercase().replace('_', '-')}$suffix", title, facing, mode, action, setup, seconds)
+        }
+        for (mode in ORDER) {
+            if (mode !in available) continue
+            val name = modeName(mode)
+            when (mode) {
+                CaptureMode.PHOTO -> {
+                    add(mode, "", "$name (default settings)")
+                    add(mode, "-night-off", "$name, Night off", setup = StepSetup.Night(NightSetting.OFF))
+                    add(mode, "-night-on", "$name, Night on", setup = StepSetup.Night(NightSetting.ON))
+                    add(mode, "-enhance-off", "$name, AI enhance off", setup = StepSetup.EnhanceOff)
+                    if (camera?.supportsFlashControl == true) {
+                        add(mode, "-flash-on", "$name, flash on" + if (back) "" else " (screen flash)", setup = StepSetup.Flash(FlashMode.ON))
+                    }
+                    if (back) {
+                        add(mode, "-ratio-3x4", "$name, 3:4", setup = StepSetup.Aspect(AspectRatioSetting.RATIO_3_4))
+                        add(mode, "-ratio-9x16", "$name, 9:16", setup = StepSetup.Aspect(AspectRatioSetting.RATIO_9_16))
+                        add(mode, "-look-vivid", "$name, Vivid look", setup = StepSetup.Look(ShotLook.VIVID))
+                        add(mode, "-look-bw", "$name, Black & white look", setup = StepSetup.Look(ShotLook.BLACK_AND_WHITE))
+                        add(mode, "-timer", "$name, 3 s self-timer", setup = StepSetup.Timer3s)
+                    }
+                    // Every zoom button but the one the camera opens on.
+                    zoomPresets.filter { it.label != 1f }.distinctBy { it.label }.forEach { preset ->
+                        add(mode, "-zoom-${zoomLabel(preset.label).replace('.', '_')}", "$name at ${zoomLabel(preset.label)}", setup = StepSetup.Zoom(preset))
+                    }
+                    if (back && camera?.offersMacro == true) add(mode, "-macro", "$name, Macro", setup = StepSetup.Macro)
+                }
+                CaptureMode.PORTRAIT -> {
+                    add(mode, "", "$name (f/1.8)")
+                    add(mode, "-f1", "$name, strongest blur (f/1.0)", setup = StepSetup.Aperture(1.0f))
+                }
+                CaptureMode.PRO -> {
+                    add(mode, "", "$name, Auto")
+                    if (back) {
+                        add(mode, "-landscape", "$name, Landscape preset", setup = StepSetup.Pro(ProPreset.LANDSCAPE))
+                        add(mode, "-sports", "$name, Sports preset", setup = StepSetup.Pro(ProPreset.SPORTS))
+                        add(mode, "-night", "$name, Night preset", setup = StepSetup.Pro(ProPreset.NIGHT))
+                    }
+                    if (camera?.supportsRaw == true) add(mode, "-raw", "$name with RAW (DNG)", setup = StepSetup.Raw)
+                }
+                CaptureMode.PANORAMA -> add(mode, "", "$name (start and stop; a tripod can't sweep)", TestAction.PANORAMA)
+                CaptureMode.VIDEO -> {
+                    add(mode, "", "$name, 1080p, ${VIDEO_SECONDS}s", TestAction.VIDEO, seconds = VIDEO_SECONDS)
+                    if (camera?.videoResolutions?.contains(VideoResolution.UHD) == true) {
+                        add(mode, "-4k", "$name, 4K, ${VIDEO_SECONDS}s", TestAction.VIDEO, StepSetup.Uhd, VIDEO_SECONDS)
+                    }
+                }
+                CaptureMode.CINEMATIC, CaptureMode.SLOW_MOTION ->
+                    add(mode, "", "$name, ${VIDEO_SECONDS}s", TestAction.VIDEO, seconds = VIDEO_SECONDS)
+                CaptureMode.TIMELAPSE ->
+                    add(mode, "", "$name, 5x, ${TIMELAPSE_SECONDS}s", TestAction.VIDEO, StepSetup.Timelapse(TimelapseSpeed.X5), TIMELAPSE_SECONDS)
+                else -> add(mode, "", name)
+            }
+        }
+        return steps
+    }
+
+    fun modeName(mode: CaptureMode): String = when (mode) {
+        CaptureMode.SLOW_MOTION -> "Slow motion"
+        CaptureMode.TIMELAPSE -> "Timelapse"
+        CaptureMode.CINEMATIC -> "Cinematic"
+        CaptureMode.VIDEO -> "Video"
+        CaptureMode.PHOTO -> "Photo"
+        CaptureMode.PORTRAIT -> "Portrait"
+        CaptureMode.DETAIL -> "Detail"
+        CaptureMode.HIGHRES -> "High-Res"
+        CaptureMode.DUAL -> "Dual"
+        CaptureMode.GEOTAG -> "Geo Tag"
+        CaptureMode.PRO -> "Pro"
+        CaptureMode.PANORAMA -> "Panorama"
+        CaptureMode.SKY -> "Sky view"
+    }
+
+    fun zoomLabel(label: Float): String =
+        if (label == label.toInt().toFloat()) "${label.toInt()}x" else "${"%.1f".format(java.util.Locale.US, label)}x"
+}
