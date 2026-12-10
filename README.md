@@ -64,11 +64,11 @@ Key rules:
 
 ## Building
 
-Requires JDK 17 and the Android SDK (compileSdk 35).
+Requires JDK 17 and the Android SDK (compileSdk 36).
 
 ```
 ./gradlew testDebugUnitTest :domain:test   # unit tests
 ./gradlew assembleDebug                    # debug APK
 ```
 
-minSdk 26, targetSdk 35, application ID `com.camoron.app`.
+minSdk 26, targetSdk 36, application ID `com.camoron.app`.

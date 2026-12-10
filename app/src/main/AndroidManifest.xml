@@ -9,6 +9,7 @@
         android:name=".CamoronApp"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:enableOnBackInvokedCallback="true"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -16,7 +17,14 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.Camoron"
-        tools:targetApi="31">
+        tools:targetApi="33">
+
+        <!-- Android 16 (API 36) ignores the portrait lock on tablets and unfolded foldables.
+             The camera UI is built for portrait only, so keep the lock there for now.
+             Android 17 removes this opt-out: the camera screens must handle landscape before targeting API 37. -->
+        <property
+            android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
+            android:value="true" />
 
         <activity
             android:name=".MainActivity"

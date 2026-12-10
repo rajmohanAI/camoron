@@ -11,12 +11,12 @@ plugins {
 
 android {
     namespace = "com.camoron.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.camoron.app"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         // CI numbers each build, so the phone's App info shows which build is installed.
         val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionCode = build

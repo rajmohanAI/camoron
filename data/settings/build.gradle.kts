@@ -10,7 +10,7 @@ plugins {
 
 android {
     namespace = "com.camoron.data.settings"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 26
