@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun SettingsScreen(
     onBack: () -> Unit,
     onOpenCameraInfo: () -> Unit,
+    onOpenNotices: () -> Unit,
     bottomPadding: Dp = 0.dp,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
@@ -131,7 +132,14 @@ fun SettingsScreen(
             )
             Text(
                 stringResource(R.string.about_sky_data),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            ActionRow(R.string.oss_notices, R.string.oss_notices_desc, onOpenNotices)
+            Text(
+                stringResource(R.string.about_copyright),
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
             // Room to scroll the last lines clear of the floating tab bar.

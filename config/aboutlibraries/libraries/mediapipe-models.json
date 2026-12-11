@@ -1,0 +1,10 @@
+{
+  "uniqueId": "camoron.notices:mediapipe-models",
+  "artifactVersion": "",
+  "name": "MediaPipe models",
+  "description": "Selfie multiclass segmenter, face landmarker, hair segmenter and interactive segmenter (Magic Touch), used by Portrait, Try-on and Magic eraser. Copyright The MediaPipe Authors.",
+  "website": "https://ai.google.dev/edge/mediapipe/solutions/guide",
+  "licenses": [
+    "Apache-2.0"
+  ]
+}
