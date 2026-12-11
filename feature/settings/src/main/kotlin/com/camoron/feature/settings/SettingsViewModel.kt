@@ -6,8 +6,10 @@ import com.camoron.domain.model.CameraExtension
 import com.camoron.domain.model.CameraSettings
 import com.camoron.domain.model.DeviceProfile
 import com.camoron.domain.model.LensFacing
+import com.camoron.domain.model.TrialStatus
 import com.camoron.domain.repository.CameraController
 import com.camoron.domain.repository.SettingsRepository
+import com.camoron.domain.usecase.ObserveTrial
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -20,6 +22,8 @@ import javax.inject.Inject
 data class SettingsUiState(
     val settings: CameraSettings = CameraSettings(),
     val profile: DeviceProfile? = null,
+    /** The free trial, for the countdown at the top of Profile; null until read. */
+    val trial: TrialStatus? = null,
 ) {
     /** Japan, Korea and some other regions require an audible shutter; the switch is locked there. */
     val shutterSoundLocked: Boolean get() = profile?.mustPlayShutterSound == true
@@ -39,11 +43,12 @@ data class SettingsUiState(
 class SettingsViewModel @Inject constructor(
     private val repository: SettingsRepository,
     private val camera: CameraController,
+    observeTrial: ObserveTrial,
 ) : ViewModel() {
 
     private val profile = MutableStateFlow<DeviceProfile?>(null)
 
-    val uiState: StateFlow<SettingsUiState> = combine(repository.settings, profile, ::SettingsUiState)
+    val uiState: StateFlow<SettingsUiState> = combine(repository.settings, profile, observeTrial(), ::SettingsUiState)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
 
     init {

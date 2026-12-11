@@ -118,6 +118,7 @@ import com.camoron.domain.model.EnhanceParams
 import com.camoron.domain.model.FocusTarget
 import com.camoron.domain.model.LensFacing
 import com.camoron.domain.model.ShotLook
+import com.camoron.core.designsystem.PlusLockedDialog
 import com.camoron.domain.model.PixelSize
 
 @Composable
@@ -161,6 +162,8 @@ fun CameraScreen(
     val skyFeed = remember(viewModel) {
         SkyFeed(viewModel::skyOrientation, viewModel::skyLocation, viewModel::skyCompassUnreliable, viewModel::skyDeclination)
     }
+
+    if (state.plusPrompt && autoTest == null) PlusLockedDialog(onDismiss = viewModel::dismissPlusPrompt)
 
     val failedText = stringResource(R.string.capture_failed)
     val recordingFailedText = stringResource(R.string.recording_failed)
@@ -227,7 +230,8 @@ fun CameraScreen(
                 onTap = viewModel::focusAt,
                 onPinch = viewModel::onPinch,
                 onSwipeMode = { step ->
-                    swipedMode(state.mode, state.availableModes, step)?.let { mode ->
+                    // Swiping passes over modes locked after the trial rather than stopping on a prompt.
+                    swipedMode(state.mode, state.availableModes.filterNotTo(mutableSetOf()) { state.isLocked(it.feature) }, step)?.let { mode ->
                         haptics.tick()
                         viewModel.setMode(mode)
                     }
@@ -787,6 +791,7 @@ private fun BottomBar(
                     onSelect = onModeChange,
                     onDocumentPages = onDocumentPages,
                     available = state.availableModes,
+                    locked = state.availableModes.filterTo(mutableSetOf()) { state.isLocked(it.feature) },
                 )
             }
         }

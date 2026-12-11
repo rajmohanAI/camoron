@@ -2,7 +2,7 @@ package com.camoron.domain.model
 
 /**
  * Colour looks applied live to the preview and to the saved photo. [isBasic] looks stay available
- * after the trial; the rest are Pro.
+ * after the trial; the rest are Camoron Plus.
  *
  * "Studio" is Camoron's own soft, warm look (deliberately not named after any trademarked colour
  * system).
@@ -14,6 +14,10 @@ enum class ShotLook(val isBasic: Boolean) {
     COOL(isBasic = false),
     WARM(isBasic = false),
     STUDIO(isBasic = false),
+    ;
+
+    /** What unlocks this look once the trial is over. */
+    val feature: Feature get() = if (isBasic) Feature.BASIC_LOOKS else Feature.ALL_LOOKS
 }
 
 /**

@@ -3,7 +3,18 @@ package com.camoron.feature.settings
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.pluralStringResource
+import com.camoron.core.designsystem.Spotlight
+import com.camoron.domain.model.TrialStatus
+import java.text.DateFormat
+import java.util.Date
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -74,6 +85,7 @@ fun SettingsScreen(
                 .padding(padding)
                 .verticalScroll(rememberScrollState()),
         ) {
+            state.trial?.let { TrialCard(it) }
             val s = state.settings
             // Options the phone's cameras can't use are left out rather than shown switched off.
             if (state.showSelfieMirror) {
@@ -154,6 +166,57 @@ fun SettingsScreen(
                 TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.action_cancel)) }
             },
         )
+    }
+}
+
+/** The free trial's countdown, or once it has ended, which tier the app is on. */
+@Composable
+private fun TrialCard(trial: TrialStatus) {
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        Modifier
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Spotlight.Light.copy(alpha = 0.10f), shape)
+            .border(1.dp, Spotlight.Light.copy(alpha = 0.30f), shape)
+            .padding(16.dp),
+    ) {
+        val endDate = remember(trial.endsAtMillis) {
+            DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(trial.endsAtMillis))
+        }
+        when {
+            trial.purchased -> {
+                Text(stringResource(R.string.plus_owned_title), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.plus_owned_desc), style = MaterialTheme.typography.bodyMedium)
+            }
+            trial.active -> {
+                Text(
+                    pluralStringResource(R.plurals.trial_days_left, trial.daysLeft, trial.daysLeft),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    progress = { trial.daysLeft / TrialStatus.TRIAL_DAYS.toFloat() },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Spotlight.Light,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    stringResource(R.string.trial_active_desc, endDate),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            else -> {
+                Text(stringResource(R.string.trial_ended_title), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    stringResource(R.string.trial_ended_desc, endDate),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 

@@ -39,15 +39,47 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import com.camoron.core.designsystem.PlusLockBadge
+import com.camoron.core.designsystem.PlusLockedDialog
 import com.camoron.core.designsystem.Spotlight
+import com.camoron.domain.model.Entitlement
+import com.camoron.domain.model.Feature
+import com.camoron.domain.usecase.FeatureGate
+import com.camoron.domain.usecase.ObserveTrial
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import javax.inject.Inject
+
+/** Whether the free trial is still on, so the AI tools know which need Camoron Plus. */
+@HiltViewModel
+class AiToolsViewModel @Inject constructor(observeTrial: ObserveTrial) : ViewModel() {
+    val entitlement: StateFlow<Entitlement> = observeTrial()
+        .map { it.entitlement }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Entitlement.Plus)
+}
 
 /**
  * The AI tools tab: Camoron's smart edits in one place. Each asks for a photo, then opens it in the
  * right tool.
  */
 @Composable
-fun AiToolsScreen(onOpenTool: (uri: String, tab: EditorTab) -> Unit, bottomPadding: Dp = 0.dp) {
+fun AiToolsScreen(
+    onOpenTool: (uri: String, tab: EditorTab) -> Unit,
+    bottomPadding: Dp = 0.dp,
+    viewModel: AiToolsViewModel = hiltViewModel(),
+) {
     val context = LocalContext.current
+    val entitlement by viewModel.entitlement.collectAsStateWithLifecycle()
+    val locked = { feature: Feature -> !FeatureGate().isEnabled(feature, entitlement) }
+    var plusPrompt by rememberSaveable { mutableStateOf(false) }
+    if (plusPrompt) PlusLockedDialog(onDismiss = { plusPrompt = false })
     // Which tool the picked photo is for; null means Optimise, which runs outside the editor.
     var pending by rememberSaveable { mutableStateOf<EditorTab?>(null) }
     val pick = rememberPhotoPicker { uri ->
@@ -67,24 +99,25 @@ fun AiToolsScreen(onOpenTool: (uri: String, tab: EditorTab) -> Unit, bottomPaddi
             Text(stringResource(R.string.ai_tools), style = MaterialTheme.typography.headlineMedium, color = Color.White)
             Text(stringResource(R.string.ai_tools_hint), style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f))
         }
-        ToolCard(Icons.Outlined.AutoFixHigh, R.string.ai_eraser, R.string.ai_eraser_desc) {
+        // After the free trial a Plus tool shows a lock and explains Plus instead of asking for a photo.
+        ToolCard(Icons.Outlined.AutoFixHigh, R.string.ai_eraser, R.string.ai_eraser_desc, locked(EditorTab.ERASE.feature)) {
             pending = EditorTab.ERASE
-            pick()
+            if (locked(EditorTab.ERASE.feature)) plusPrompt = true else pick()
         }
-        ToolCard(Icons.Outlined.Face, R.string.ai_try_on, R.string.ai_try_on_desc) {
+        ToolCard(Icons.Outlined.Face, R.string.ai_try_on, R.string.ai_try_on_desc, locked(EditorTab.TRY_ON.feature)) {
             pending = EditorTab.TRY_ON
-            pick()
+            if (locked(EditorTab.TRY_ON.feature)) plusPrompt = true else pick()
         }
-        ToolCard(Icons.Outlined.AutoAwesome, R.string.ai_optimise, R.string.ai_optimise_desc) {
+        ToolCard(Icons.Outlined.AutoAwesome, R.string.ai_optimise, R.string.ai_optimise_desc, locked(Feature.AI_UPSCALING)) {
             pending = null
-            pick()
+            if (locked(Feature.AI_UPSCALING)) plusPrompt = true else pick()
         }
         Spacer(Modifier.height(bottomPadding))
     }
 }
 
 @Composable
-private fun ToolCard(icon: ImageVector, title: Int, description: Int, onClick: () -> Unit) {
+private fun ToolCard(icon: ImageVector, title: Int, description: Int, locked: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     Row(
         Modifier
@@ -106,5 +139,6 @@ private fun ToolCard(icon: ImageVector, title: Int, description: Int, onClick: (
             Text(stringResource(title), style = MaterialTheme.typography.titleMedium, color = Color.White)
             Text(stringResource(description), style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.7f))
         }
+        if (locked) PlusLockBadge(Modifier.padding(start = 8.dp), size = 18.dp)
     }
 }

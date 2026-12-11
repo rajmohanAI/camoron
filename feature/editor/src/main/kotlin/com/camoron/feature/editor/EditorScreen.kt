@@ -78,6 +78,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.camoron.core.designsystem.PlusLockBadge
+import com.camoron.core.designsystem.PlusLockedDialog
 import com.camoron.domain.model.Adjustment
 import com.camoron.domain.model.CropAspect
 import com.camoron.domain.model.CropMath
@@ -117,6 +119,13 @@ fun EditorScreen(
             Toast.makeText(context, R.string.pick_missed, Toast.LENGTH_SHORT).show()
             viewModel.pickMissShown()
         }
+    }
+    if (state.plusPrompt) {
+        PlusLockedDialog(onDismiss = {
+            viewModel.dismissPlusPrompt()
+            // With nothing left to edit in the Free tier, the editor closes.
+            if (state.allLocked) onClose()
+        })
     }
     if (state.saveFailed) {
         LaunchedEffect(Unit) {
@@ -193,7 +202,7 @@ fun EditorScreen(
                         }
                     }
                 }
-                Tabs(selected = state.tab, onSelect = viewModel::selectTab)
+                Tabs(selected = state.tab, locked = state::isLocked, onSelect = viewModel::selectTab)
             }
         }
         if (state.saving) SavingOverlay()
@@ -478,7 +487,7 @@ private fun ToolButton(icon: ImageVector, label: String, selected: Boolean, chan
 
 /** Text tabs along the bottom, the chosen one in a soft pill, as in Google Photos. */
 @Composable
-private fun Tabs(selected: EditorTab, onSelect: (EditorTab) -> Unit) {
+private fun Tabs(selected: EditorTab, locked: (EditorTab) -> Boolean, onSelect: (EditorTab) -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -494,18 +503,24 @@ private fun Tabs(selected: EditorTab, onSelect: (EditorTab) -> Unit) {
                 if (on) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.75f),
                 label = "tab text",
             )
-            Text(
-                stringResource(tab.label()),
-                color = color,
-                fontSize = 14.sp,
-                fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1,
-                modifier = Modifier
+            Row(
+                Modifier
                     .clip(CircleShape)
                     .background(background)
                     .selectable(selected = on, role = Role.Tab) { onSelect(tab) }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    stringResource(tab.label()),
+                    color = color,
+                    fontSize = 14.sp,
+                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                )
+                if (locked(tab)) PlusLockBadge(size = 12.dp)
+            }
         }
     }
 }

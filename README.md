@@ -58,8 +58,9 @@ Key rules:
   them.
 * Motion timings come from `Motion` in `:core:designsystem`, so menus, sheets and screens move alike.
 * `SanitizeManualSettings` clamps user values to the camera's ranges before they reach Camera2.
-* `FeatureGate` is the only place that decides what Pro (including the 1-month trial) and Basic
-  (after the trial) can do.
+* `FeatureGate.FREE_FEATURES` is the one list of what stays Free after the 90-day trial; every
+  other feature is Camoron Plus. The trial starts on first launch and is kept on the phone
+  (`TrialRepository`, `ObserveTrial`) until Play Billing replaces it.
 * All processing is on-device. Consent is stored locally and excluded from backups.
 
 ## Building

@@ -38,9 +38,25 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.camoron.domain.model.Entitlement
+import com.camoron.domain.model.Feature
+import com.camoron.domain.usecase.FeatureGate
+import com.camoron.domain.usecase.ObserveTrial
 import javax.inject.Inject
 
-enum class EditorTab { LOOKS, ADJUST, CROP, ERASE, TRY_ON }
+enum class EditorTab {
+    LOOKS, ADJUST, CROP, ERASE, TRY_ON;
+
+    /** What unlocks this tab once the free trial is over. */
+    val feature: Feature
+        get() = when (this) {
+            LOOKS, ADJUST, CROP -> Feature.PHOTO_EDITING
+            ERASE -> Feature.MAGIC_ERASER
+            TRY_ON -> Feature.VIRTUAL_TRY_ON
+        }
+}
+
+private val featureGate = FeatureGate()
 
 enum class TryOnSection { GLASSES, MAKEUP, HAIR, BEARD, MASKS }
 
@@ -88,8 +104,17 @@ data class EditorUiState(
     val erasing: Boolean = false,
     /** A try-on is being drawn onto the preview. */
     val dressing: Boolean = false,
+    /** Plus during the free trial (or once bought); Free after it. */
+    val entitlement: Entitlement = Entitlement.Plus,
+    /** A tab that needs Camoron Plus was tapped after the trial: explain Plus. */
+    val plusPrompt: Boolean = false,
 ) {
     val hasChanges: Boolean get() = !edit.isIdentity
+
+    fun isLocked(tab: EditorTab): Boolean = !featureGate.isEnabled(tab.feature, entitlement)
+
+    /** After the trial with no editor tab in the Free tier: the editor only explains Plus, then closes. */
+    val allLocked: Boolean get() = EditorTab.entries.all { isLocked(it) }
 }
 
 /**
@@ -102,6 +127,7 @@ class EditorViewModel @Inject constructor(
     private val editor: PhotoEditor,
     private val scanner: SceneScanner,
     private val picker: ObjectPicker,
+    observeTrial: ObserveTrial,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(EditorUiState())
@@ -126,11 +152,28 @@ class EditorViewModel @Inject constructor(
     /** The crop rectangle when a straighten drag began, so repeated adjustments don't keep shrinking it. */
     private var straightenBase: CropRectF? = null
 
+    init {
+        viewModelScope.launch {
+            observeTrial().map { it.entitlement }.distinctUntilChanged().collect { entitlement ->
+                _state.update { state ->
+                    val next = state.copy(entitlement = entitlement)
+                    // Off a tab the trial's end has locked, onto the first one still open.
+                    val tab = if (next.isLocked(next.tab)) EditorTab.entries.firstOrNull { !next.isLocked(it) } ?: next.tab else next.tab
+                    next.copy(tab = tab, plusPrompt = next.plusPrompt || next.allLocked)
+                }
+            }
+        }
+    }
+
+    fun dismissPlusPrompt() = _state.update { it.copy(plusPrompt = false) }
+
     /** Opens [uri] for editing, on [startTab] when a tool was chosen first (from AI tools). */
     fun open(uri: String, startTab: EditorTab? = null) {
         if (openedUri == uri) return
         openedUri = uri
-        startTab?.let { tab -> _state.update { it.copy(tab = tab) } }
+        startTab?.let { tab ->
+            _state.update { if (it.isLocked(tab)) it.copy(plusPrompt = true) else it.copy(tab = tab) }
+        }
         viewModelScope.launch {
             try {
                 val image = library.read(uri)
@@ -239,6 +282,10 @@ class EditorViewModel @Inject constructor(
     }
 
     fun selectTab(tab: EditorTab) {
+        if (_state.value.isLocked(tab)) {
+            _state.update { it.copy(plusPrompt = true) }
+            return
+        }
         _state.update { it.copy(tab = tab) }
         if (tab == EditorTab.TRY_ON) scanOnce()
     }
