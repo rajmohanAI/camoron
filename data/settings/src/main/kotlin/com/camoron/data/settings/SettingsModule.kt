@@ -6,6 +6,7 @@ import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.dataStoreFile
 import com.camoron.domain.repository.ConsentRepository
 import com.camoron.domain.repository.SettingsRepository
+import com.camoron.domain.repository.TrialRepository
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -26,6 +27,10 @@ internal abstract class SettingsModule {
     @Singleton
     abstract fun bindSettingsRepository(impl: DataStoreSettingsRepository): SettingsRepository
 
+    @Binds
+    @Singleton
+    abstract fun bindTrialRepository(impl: DataStoreTrialRepository): TrialRepository
+
     companion object {
         @Provides
         @Singleton
@@ -36,5 +41,10 @@ internal abstract class SettingsModule {
         @Singleton
         fun cameraSettingsStore(@ApplicationContext context: Context): DataStore<StoredCameraSettings> =
             DataStoreFactory.create(StoredCameraSettingsSerializer) { context.dataStoreFile("camera_settings.json") }
+
+        @Provides
+        @Singleton
+        fun trialStore(@ApplicationContext context: Context): DataStore<StoredTrial> =
+            DataStoreFactory.create(StoredTrialSerializer) { context.dataStoreFile("trial.json") }
     }
 }

@@ -24,6 +24,8 @@ import com.camoron.domain.model.GeoStamp
 import com.camoron.domain.model.Histogram
 import com.camoron.domain.model.LensFacing
 import com.camoron.domain.model.LookMatrix
+import com.camoron.domain.model.Entitlement
+import com.camoron.domain.model.Feature
 import com.camoron.domain.model.ManualSettings
 import com.camoron.domain.model.NightSetting
 import com.camoron.domain.model.PanoramaPlan
@@ -37,6 +39,8 @@ import com.camoron.domain.model.TimelapseSpeed
 import com.camoron.domain.model.TimerSetting
 import com.camoron.domain.model.VideoKind
 import com.camoron.domain.model.VideoResolution
+import com.camoron.domain.usecase.FeatureGate
+import com.camoron.domain.usecase.ObserveTrial
 import com.camoron.domain.model.VideoSpec
 import com.camoron.domain.model.WhiteBalance
 import com.camoron.domain.model.ZoomPreset
@@ -103,7 +107,27 @@ enum class CaptureMode(val video: VideoKind? = null) {
     SKY;
 
     val isVideo: Boolean get() = video != null
+
+    /** What unlocks this mode once the free trial is over; null for Photo, which is always open. */
+    val feature: Feature?
+        get() = when (this) {
+            SLOW_MOTION -> Feature.SLOW_MOTION
+            TIMELAPSE -> Feature.TIMELAPSE
+            CINEMATIC -> Feature.CINEMATIC_VIDEO
+            VIDEO -> Feature.VIDEO
+            PHOTO -> null
+            PORTRAIT -> Feature.PORTRAIT
+            DETAIL -> Feature.RAW_CAPTURE
+            HIGHRES -> Feature.HIGH_RES
+            DUAL -> Feature.DUAL_CAMERA
+            GEOTAG -> Feature.GEO_TAG_MODE
+            PRO -> Feature.PRO_MODE_CONTROLS
+            PANORAMA -> Feature.PANORAMA
+            SKY -> Feature.SKY_VIEW
+        }
 }
+
+private val featureGate = FeatureGate()
 
 data class CameraUiState(
     val cameraState: CameraState = CameraState.Closed,
@@ -150,6 +174,10 @@ data class CameraUiState(
     val macro: Boolean = false,
     /** Modes this phone can really do on the open side; the others are not offered at all. */
     val availableModes: Set<CaptureMode> = CaptureMode.entries.toSet(),
+    /** Plus during the free trial (or once bought); Free after it, when Plus features show a lock. */
+    val entitlement: Entitlement = Entitlement.Plus,
+    /** A locked Plus feature was tapped: explain Camoron Plus. */
+    val plusPrompt: Boolean = false,
     /** The phone maker's own mode (Night or HDR) the open session runs, or null for the normal camera. */
     val activeExtension: CameraExtension? = null,
     /** A night photo is being taken: the user should hold still. */
@@ -185,6 +213,9 @@ data class CameraUiState(
     val showResolutionControl: Boolean
         get() = mode.isVideo && mode != CaptureMode.SLOW_MOTION &&
             selectedCamera?.videoResolutions?.contains(VideoResolution.UHD) == true
+
+    /** [feature] needs Camoron Plus and the free trial is over. */
+    fun isLocked(feature: Feature?): Boolean = feature != null && !featureGate.isEnabled(feature, entitlement)
 
     /** Timer and aspect ratio belong to photos; a panorama takes its own shape. */
     val showPhotoControls: Boolean get() = !mode.isVideo && mode != CaptureMode.PANORAMA
@@ -352,6 +383,7 @@ class CameraViewModel @Inject constructor(
     private val location: LocationProvider,
     private val rotation: RotationSensor,
     private val skyCatalogues: SkyCatalogueSource,
+    private val observeTrial: ObserveTrial,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CameraUiState())
@@ -447,6 +479,13 @@ class CameraViewModel @Inject constructor(
         viewModelScope.launch {
             // Settings first, so the first session already has the right aspect ratio and flash.
             onSettingsChanged(settingsRepository.settings.first(), initial = true)
+            // Once settings are known, follow the trial: when it ends, step off anything Plus.
+            viewModelScope.launch {
+                observeTrial().map { it.entitlement }.distinctUntilChanged().collect { entitlement ->
+                    _uiState.update { it.copy(entitlement = entitlement) }
+                    enforceEntitlement()
+                }
+            }
             profile = camera.deviceProfile()
             _uiState.update {
                 it.copy(
@@ -458,7 +497,10 @@ class CameraViewModel @Inject constructor(
             (profile.bestCamera(LensFacing.BACK) ?: profile.cameras.firstOrNull())?.let { select(it) }
             // While taps of our own are still being saved, the store can echo an older value; the
             // screen already shows the newest, so those echoes are skipped rather than flickering back.
-            settingsRepository.settings.collect { if (pendingSettingsWrites == 0) onSettingsChanged(it) }
+            settingsRepository.settings.collect {
+                if (pendingSettingsWrites == 0) onSettingsChanged(it)
+                enforceEntitlement()
+            }
         }
     }
 
@@ -743,6 +785,14 @@ class CameraViewModel @Inject constructor(
     }
 
     fun setMode(mode: CaptureMode) {
+        if (mode != _uiState.value.mode && _uiState.value.isLocked(mode.feature)) {
+            showPlusPrompt()
+            return
+        }
+        setModeUnchecked(mode)
+    }
+
+    private fun setModeUnchecked(mode: CaptureMode) {
         val before = _uiState.value
         if (before.recording || before.panoramaSweeping || mode == before.mode) return
         val rawBefore = before.rawStream
@@ -790,8 +840,15 @@ class CameraViewModel @Inject constructor(
         updateCameraSettings { it.copy(flash = FlashMode.entries[(it.flash.ordinal + 1) % FlashMode.entries.size]) }
     }
 
-    fun toggleVideoResolution() = updateCameraSettings {
-        it.copy(videoResolution = if (it.videoResolution == VideoResolution.UHD) VideoResolution.FHD else VideoResolution.UHD)
+    fun toggleVideoResolution() {
+        val state = _uiState.value
+        if (state.cameraSettings.videoResolution != VideoResolution.UHD && state.isLocked(Feature.VIDEO_4K)) {
+            showPlusPrompt()
+            return
+        }
+        updateCameraSettings {
+            it.copy(videoResolution = if (it.videoResolution == VideoResolution.UHD) VideoResolution.FHD else VideoResolution.UHD)
+        }
     }
 
     fun cycleTimelapseSpeed() = updateCameraSettings {
@@ -812,9 +869,49 @@ class CameraViewModel @Inject constructor(
         it.copy(night = NightSetting.entries[(it.night.ordinal + 1) % NightSetting.entries.size])
     }
 
-    fun setLook(look: ShotLook) = updateCameraSettings { it.copy(look = look) }
+    fun setLook(look: ShotLook) {
+        if (_uiState.value.isLocked(look.feature)) {
+            showPlusPrompt()
+            return
+        }
+        updateCameraSettings { it.copy(look = look) }
+    }
 
-    fun toggleEnhance() = updateCameraSettings { it.copy(enhance = !it.enhance) }
+    fun toggleEnhance() {
+        val state = _uiState.value
+        if (!state.cameraSettings.enhance && state.isLocked(Feature.AUTO_ENHANCE)) {
+            showPlusPrompt()
+            return
+        }
+        updateCameraSettings { it.copy(enhance = !it.enhance) }
+    }
+
+    fun dismissPlusPrompt() = _uiState.update { it.copy(plusPrompt = false) }
+
+    private fun showPlusPrompt() = _uiState.update { it.copy(plusPrompt = true) }
+
+    /**
+     * After the trial, moves off a Plus mode or setting still in use: back to Photo, the Normal
+     * look, 1080p and Enhance off. Buying Plus later lets the user pick them again.
+     */
+    private fun enforceEntitlement() {
+        val state = _uiState.value
+        if (state.entitlement == Entitlement.Plus) return
+        if (state.isLocked(state.mode.feature)) setModeUnchecked(CaptureMode.PHOTO)
+        val settings = state.cameraSettings
+        val lockLook = state.isLocked(settings.look.feature)
+        val lock4k = settings.videoResolution == VideoResolution.UHD && state.isLocked(Feature.VIDEO_4K)
+        val lockEnhance = settings.enhance && state.isLocked(Feature.AUTO_ENHANCE)
+        if (lockLook || lock4k || lockEnhance) {
+            updateCameraSettings {
+                it.copy(
+                    look = if (lockLook) ShotLook.NORMAL else it.look,
+                    videoResolution = if (lock4k) VideoResolution.FHD else it.videoResolution,
+                    enhance = if (lockEnhance) false else it.enhance,
+                )
+            }
+        }
+    }
 
     /** Save location, from the camera screen as well as Settings; the screen asks for the permission first. */
     fun setGeotag(on: Boolean) = updateCameraSettings { it.copy(geotag = on) }

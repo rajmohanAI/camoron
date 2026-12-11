@@ -26,6 +26,10 @@ import com.camoron.domain.model.LookMatrix
 import com.camoron.domain.model.ManualSettings
 import com.camoron.domain.model.NightSetting
 import com.camoron.domain.model.ShotLook
+import com.camoron.domain.model.Entitlement
+import com.camoron.domain.model.TrialStatus
+import com.camoron.domain.repository.TrialRepository
+import com.camoron.domain.usecase.ObserveTrial
 import com.camoron.domain.model.PixelSize
 import com.camoron.domain.model.RawBurst
 import com.camoron.domain.model.RawColour
@@ -55,6 +59,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Before
@@ -130,7 +135,74 @@ class CameraViewModelTest {
     fun tearDown() = Dispatchers.resetMain()
 
     private fun viewModel() =
-        CameraViewModel(controller, CaptureAndSavePhoto(controller, media, processor), settings, media, PlanZoomPresets(), location, rotation, skyCatalogues)
+        CameraViewModel(controller, CaptureAndSavePhoto(controller, media, processor), settings, media, PlanZoomPresets(), location, rotation, skyCatalogues, trial)
+
+    /** The free trial, driven by hand: in the trial unless a test ends it. */
+    private val trialStatus = MutableStateFlow(TrialStatus.at(TRIAL_START, TRIAL_START))
+    private val trial = object : ObserveTrial(
+        object : TrialRepository {
+            override val trialStartedAtMillis = flowOf(TRIAL_START)
+        },
+        { TRIAL_START },
+    ) {
+        override fun invoke() = trialStatus
+    }
+
+    private fun endTrial() {
+        trialStatus.value = TrialStatus.at(TRIAL_START, TRIAL_START + TrialStatus.TRIAL_DAYS * TrialStatus.DAY_MILLIS)
+    }
+
+    @Test
+    fun `during the trial every mode and look can be picked`() = runTest {
+        val vm = viewModel()
+        vm.onSurfaceReady(Target(1440, 1080))
+        vm.setMode(CaptureMode.PORTRAIT)
+        vm.setLook(ShotLook.VIVID)
+        assertThat(vm.uiState.value.mode).isEqualTo(CaptureMode.PORTRAIT)
+        assertThat(vm.uiState.value.cameraSettings.look).isEqualTo(ShotLook.VIVID)
+        assertThat(vm.uiState.value.plusPrompt).isFalse()
+    }
+
+    @Test
+    fun `when the trial ends the camera steps back to free photo settings`() = runTest {
+        val vm = viewModel()
+        vm.onSurfaceReady(Target(1440, 1080))
+        vm.setMode(CaptureMode.PORTRAIT)
+        vm.setLook(ShotLook.VIVID)
+
+        endTrial()
+
+        val state = vm.uiState.value
+        assertThat(state.entitlement).isEqualTo(Entitlement.Free)
+        assertThat(state.mode).isEqualTo(CaptureMode.PHOTO)
+        assertThat(state.cameraSettings.look).isEqualTo(ShotLook.NORMAL)
+        assertThat(state.cameraSettings.enhance).isFalse()
+        assertThat(settings.state.value.look).isEqualTo(ShotLook.NORMAL)
+    }
+
+    @Test
+    fun `after the trial a plus mode or look explains plus instead of opening`() = runTest {
+        val vm = viewModel()
+        vm.onSurfaceReady(Target(1440, 1080))
+        endTrial()
+
+        vm.setMode(CaptureMode.PRO)
+        assertThat(vm.uiState.value.mode).isEqualTo(CaptureMode.PHOTO)
+        assertThat(vm.uiState.value.plusPrompt).isTrue()
+        vm.dismissPlusPrompt()
+
+        vm.setLook(ShotLook.STUDIO)
+        assertThat(vm.uiState.value.cameraSettings.look).isEqualTo(ShotLook.NORMAL)
+        assertThat(vm.uiState.value.plusPrompt).isTrue()
+        vm.dismissPlusPrompt()
+
+        // Free modes and looks still work.
+        vm.setLook(ShotLook.BLACK_AND_WHITE)
+        vm.setMode(CaptureMode.VIDEO)
+        assertThat(vm.uiState.value.cameraSettings.look).isEqualTo(ShotLook.BLACK_AND_WHITE)
+        assertThat(vm.uiState.value.mode).isEqualTo(CaptureMode.VIDEO)
+        assertThat(vm.uiState.value.plusPrompt).isFalse()
+    }
 
     private val rotation = object : RotationSensor {
         var yaw: Float? = 0f
@@ -1203,3 +1275,5 @@ class CameraViewModelTest {
         hasLensDistortionCalibration = false,
     )
 }
+
+private const val TRIAL_START = 1_000_000_000_000L

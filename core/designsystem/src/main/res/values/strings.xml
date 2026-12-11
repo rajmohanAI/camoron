@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plus_title">Camoron Plus</string>
+    <string name="plus_locked_body">Your 90-day free trial has ended. This is part of Camoron Plus, a one-time purchase that unlocks every feature for good.</string>
+    <string name="plus_coming_soon">Buying Camoron Plus arrives with the Play Store release.</string>
+    <string name="plus_ok">OK</string>
+    <string name="cd_plus_locked">Camoron Plus</string>
+</resources>

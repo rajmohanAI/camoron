@@ -17,7 +17,10 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import com.camoron.app.MainActivity
 import com.camoron.app.R
+import com.camoron.domain.model.Feature
 import com.camoron.domain.repository.ConsentRepository
+import com.camoron.domain.usecase.FeatureGate
+import com.camoron.domain.usecase.ObserveTrial
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -37,6 +40,8 @@ class OptimiseShareActivity : ComponentActivity() {
 
     @Inject lateinit var consentRepository: ConsentRepository
 
+    @Inject lateinit var observeTrial: ObserveTrial
+
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { queue() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -47,6 +52,12 @@ class OptimiseShareActivity : ComponentActivity() {
                 // The disclaimer comes first, as it does for the camera.
                 Toast.makeText(this@OptimiseShareActivity, R.string.optimise_needs_setup, Toast.LENGTH_LONG).show()
                 startActivity(Intent(this@OptimiseShareActivity, MainActivity::class.java))
+                finish()
+                return@launch
+            }
+            if (!FeatureGate().isEnabled(Feature.AI_UPSCALING, observeTrial().first().entitlement)) {
+                // After the free trial, Optimise is part of Camoron Plus.
+                Toast.makeText(this@OptimiseShareActivity, R.string.optimise_needs_plus, Toast.LENGTH_LONG).show()
                 finish()
                 return@launch
             }

@@ -110,6 +110,7 @@ import com.camoron.domain.model.AspectRatioSetting
 import com.camoron.domain.model.FlashMode
 import com.camoron.domain.model.NightSetting
 import com.camoron.domain.model.ShotLook
+import com.camoron.core.designsystem.PlusLockBadge
 import com.camoron.domain.model.SkyObjectSize
 import com.camoron.domain.model.TimerSetting
 import com.camoron.domain.model.VideoMath
@@ -386,7 +387,7 @@ internal fun LensRow(
             enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
             exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
         ) {
-            LookPicker(state.cameraSettings.look) {
+            LookPicker(state.cameraSettings.look, locked = { state.isLocked(it.feature) }) {
                 haptics.tick()
                 onLook(it)
             }
@@ -478,23 +479,29 @@ private fun ZoomChip(text: String, description: String, active: Boolean, onClick
 
 /** Shot modes: colour looks shown live on the preview and applied to the saved photo. */
 @Composable
-private fun LookPicker(selected: ShotLook, onSelect: (ShotLook) -> Unit) {
+private fun LookPicker(selected: ShotLook, locked: (ShotLook) -> Boolean, onSelect: (ShotLook) -> Unit) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
         ShotLook.entries.forEach { look ->
             val isSelected = look == selected
-            Text(
-                text = stringResource(lookLabel(look)),
-                color = if (isSelected) Color.Black else Color.White,
-                fontSize = 13.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                modifier = Modifier
+            Row(
+                Modifier
                     .then(if (isSelected) Modifier.clip(CircleShape).background(Glass.Accent) else Modifier.glass())
                     .clickable(role = Role.RadioButton) { onSelect(look) }
                     .padding(horizontal = 14.dp, vertical = 7.dp),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = stringResource(lookLabel(look)),
+                    color = if (isSelected) Color.Black else Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                )
+                if (locked(look)) PlusLockBadge(size = 12.dp)
+            }
         }
     }
 }
@@ -552,6 +559,8 @@ internal fun ModeCarousel(
     onSelect: (CaptureMode) -> Unit,
     onDocumentPages: (List<Uri>) -> Unit = {},
     available: Set<CaptureMode> = CaptureMode.entries.toSet(),
+    /** Modes that need Camoron Plus now the trial is over; they show a lock. */
+    locked: Set<CaptureMode> = emptySet(),
 ) {
     val listState = rememberLazyListState()
     val haptics = rememberHaptics()
@@ -572,6 +581,7 @@ internal fun ModeCarousel(
             },
             onDismiss = { moreOpen = false },
             available = available,
+            locked = locked,
             tools = listOf(
                 MoreTool(R.string.tool_qr, Icons.Filled.QrCodeScanner) {
                     moreOpen = false
@@ -617,13 +627,16 @@ internal fun ModeCarousel(
                         .padding(horizontal = 14.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(
-                        text = stringResource(if (mode == null) R.string.mode_more else modeLabel(mode)).uppercase(Locale.getDefault()),
-                        color = colour,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 12.sp,
-                        letterSpacing = 1.2.sp,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = stringResource(if (mode == null) R.string.mode_more else modeLabel(mode)).uppercase(Locale.getDefault()),
+                            color = colour,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 12.sp,
+                            letterSpacing = 1.2.sp,
+                        )
+                        if (mode in locked) PlusLockBadge(size = 11.dp)
+                    }
                     // A small accent dot marks the current mode.
                     Box(
                         Modifier

@@ -2,7 +2,9 @@ package com.camoron.feature.camera
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -37,6 +39,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.camoron.core.designsystem.PlusLockBadge
 
 /** The modes always on the mode row; everything else lives under More. */
 internal val MAIN_MODES = listOf(CaptureMode.VIDEO, CaptureMode.PHOTO, CaptureMode.PORTRAIT, CaptureMode.PRO)
@@ -76,6 +79,7 @@ internal fun MoreModesSheet(
     onDismiss: () -> Unit,
     tools: List<MoreTool> = emptyList(),
     available: Set<CaptureMode> = CaptureMode.entries.toSet(),
+    locked: Set<CaptureMode> = emptySet(),
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -89,7 +93,7 @@ internal fun MoreModesSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(moreModes(available)) { mode ->
-                MoreTile(modeIcon(mode), stringResource(modeLabel(mode)), mode == selected) { onSelect(mode) }
+                MoreTile(modeIcon(mode), stringResource(modeLabel(mode)), mode == selected, locked = mode in locked) { onSelect(mode) }
             }
             items(tools) { tool ->
                 MoreTile(tool.icon, stringResource(tool.label), selected = false, onClick = tool.onClick)
@@ -99,7 +103,7 @@ internal fun MoreModesSheet(
 }
 
 @Composable
-private fun MoreTile(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+private fun MoreTile(icon: ImageVector, label: String, selected: Boolean, locked: Boolean = false, onClick: () -> Unit) {
     Column(
         Modifier
             .clip(RoundedCornerShape(16.dp))
@@ -108,7 +112,10 @@ private fun MoreTile(icon: ImageVector, label: String, selected: Boolean, onClic
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = if (selected) Glass.Accent else Color.White, modifier = Modifier.size(30.dp))
+        Box {
+            Icon(icon, contentDescription = null, tint = if (selected) Glass.Accent else Color.White, modifier = Modifier.size(30.dp))
+            if (locked) PlusLockBadge(Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-4).dp))
+        }
         Text(label, color = if (selected) Glass.Accent else Color.White, fontSize = 14.sp, textAlign = TextAlign.Center)
     }
 }
