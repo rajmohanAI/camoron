@@ -53,6 +53,7 @@ import com.camoron.feature.editor.GalleryScreen
 import com.camoron.feature.editor.ViewerScreen
 import com.camoron.feature.onboarding.OnboardingScreen
 import com.camoron.feature.settings.CameraInfoScreen
+import com.camoron.feature.settings.OpenSourceNoticesScreen
 import com.camoron.feature.settings.SettingsScreen
 import kotlinx.serialization.Serializable
 
@@ -67,6 +68,9 @@ object SettingsRoute
 
 @Serializable
 object CameraInfoRoute
+
+@Serializable
+object OpenSourceNoticesRoute
 
 @Serializable
 data class ViewerRoute(val uri: String)
@@ -171,12 +175,17 @@ fun CamoronNavHost(startOnCamera: Boolean, editUri: String? = null) {
                 SettingsScreen(
                     onBack = { navController.popBackStack() },
                     onOpenCameraInfo = { navController.navigate(CameraInfoRoute) },
+                    onOpenNotices = { navController.navigate(OpenSourceNoticesRoute) },
                     // Settings pads for the system bars itself; it needs only the bar's own height.
                     bottomPadding = TAB_BAR_SPACE,
                 )
             }
             composable<CameraInfoRoute> {
                 CameraInfoScreen(onBack = { navController.popBackStack() })
+            }
+            composable<OpenSourceNoticesRoute> {
+                // The build writes this list of libraries and licences (see app/build.gradle.kts).
+                OpenSourceNoticesScreen(noticesRes = R.raw.aboutlibraries, onBack = { navController.popBackStack() })
             }
         }
         CamoronTabBar(

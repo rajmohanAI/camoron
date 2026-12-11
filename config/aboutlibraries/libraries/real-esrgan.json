@@ -1,0 +1,10 @@
+{
+  "uniqueId": "camoron.notices:real-esrgan",
+  "artifactVersion": "",
+  "name": "Real-ESRGAN",
+  "description": "AI model used by AI zoom to sharpen zoomed-in photos.",
+  "website": "https://github.com/xinntao/Real-ESRGAN",
+  "licenses": [
+    "BSD-3-Clause-Real-ESRGAN"
+  ]
+}
