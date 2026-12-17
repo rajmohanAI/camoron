@@ -23,6 +23,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.contentDescription
@@ -35,9 +36,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.camoron.core.designsystem.LabeledSlider
+import com.camoron.core.designsystem.DialTick
+import com.camoron.core.designsystem.ScaleDial
 import com.camoron.domain.model.CameraCapabilities
 import com.camoron.domain.model.Histogram
 import com.camoron.domain.model.LiveExposure
@@ -55,12 +58,13 @@ import kotlin.math.roundToInt
 private enum class ProDial { ISO, SHUTTER, EV, WB }
 
 /**
- * Pro mode dials. Every control is driven by [capabilities]: anything the hardware cannot honour
- * is shown disabled with a reason rather than silently ignored.
+ * Pro mode dials. Every control is driven by [capabilities]: dials the hardware cannot honour are
+ * not shown at all.
  *
- * Each dial is a chip showing its current value; tapping one opens just that slider, and tapping
- * it again (or the hide button) closes it, so the controls never cover more than a strip of the
- * preview.
+ * Each dial is a chip showing its current value; tapping one opens just that dial, a [ScaleDial]
+ * ruler of real camera stops (ISO and shutter in third stops, EV in the camera's own steps), and
+ * tapping it again (or the hide button) closes it, so the controls never cover more than a strip
+ * of the preview. In manual exposure the dial also shows a light meter reading.
  */
 @Composable
 internal fun ProControls(
@@ -171,45 +175,57 @@ internal fun ProControls(
             }
         }
 
+        // The manual exposure's light meter: how far the frame sits from middle grey, as a camera's
+        // exposure scale shows it. Read from the live histogram, so it moves as the dials do.
+        val meter: (@Composable () -> Unit)? = if (settings.isManualExposure && !(rawEnabled && capabilities.supportsRaw)) {
+            { MeterReading(histogram) }
+        } else {
+            null
+        }
         when (open) {
-            ProDial.ISO -> LabeledSlider(
-                label = stringResource(R.string.control_iso),
-                valueText = isoText,
-                value = if (isoRange != null && isoShown != null) ExposureScale.toSlider(isoShown, isoRange) else 0f,
-                onValueChange = { f -> isoRange?.let { viewModel.setIso(ExposureScale.fromSlider(f, it)) } },
-                enabled = capabilities.supports(ManualControl.ISO),
-                disabledReason = unsupported,
-                onAuto = { viewModel.setIso(null) }.takeIf { settings.iso != null },
-            )
-            ProDial.SHUTTER -> LabeledSlider(
-                label = stringResource(R.string.control_shutter),
-                valueText = shutterText,
-                value = if (shutterRange != null && shutterShown != null) {
-                    ExposureScale.toSlider(shutterShown, shutterRange)
-                } else {
-                    0f
-                },
-                onValueChange = { f -> shutterRange?.let { viewModel.setShutter(ExposureScale.fromSlider(f, it)) } },
-                enabled = capabilities.supports(ManualControl.SHUTTER_SPEED),
-                disabledReason = unsupported,
-                onAuto = { viewModel.setShutter(null) }.takeIf { settings.exposureTimeNs != null },
-            )
+            ProDial.ISO -> if (isoRange != null) {
+                val scale = remember(isoRange) { DialScales.iso(isoRange) }
+                ScaleDial(
+                    label = stringResource(R.string.control_iso),
+                    valueText = isoText,
+                    ticks = remember(scale) { scale.stops.map { DialTick(it.label, it.major) } },
+                    index = scale.indexOf((isoShown ?: isoRange.first).toLong()),
+                    onIndexChange = { viewModel.setIso(scale[it].value.toInt()) },
+                    isAuto = manualIso == null,
+                    onAuto = { viewModel.setIso(null) },
+                    detail = meter,
+                )
+            }
+            ProDial.SHUTTER -> if (shutterRange != null) {
+                val scale = remember(shutterRange) { DialScales.shutter(shutterRange) }
+                ScaleDial(
+                    label = stringResource(R.string.control_shutter),
+                    valueText = shutterText,
+                    ticks = remember(scale) { scale.stops.map { DialTick(it.label, it.major) } },
+                    index = scale.indexOf(shutterShown ?: shutterRange.first),
+                    onIndexChange = { viewModel.setShutter(scale[it].value) },
+                    isAuto = manualShutter == null,
+                    onAuto = { viewModel.setShutter(null) },
+                    detail = meter,
+                )
+            }
             // Exposure compensation (only meaningful while auto-exposure runs)
-            ProDial.EV -> LabeledSlider(
-                label = stringResource(R.string.control_ev),
-                valueText = evText,
-                value = if (evRange != null) {
-                    (settings.exposureCompensation - evRange.first).toFloat() / (evRange.last - evRange.first)
-                } else {
-                    0.5f
-                },
-                onValueChange = { f ->
-                    evRange?.let { viewModel.setExposureCompensation(it.first + (f * (it.last - it.first)).roundToInt()) }
-                },
-                enabled = evSupported && !settings.isManualExposure,
-                disabledReason = if (evSupported) stringResource(R.string.ev_off_in_manual) else unsupported,
-                steps = evRange?.let { (it.last - it.first - 1).coerceAtLeast(0) } ?: 0,
-            )
+            ProDial.EV -> if (evRange != null) {
+                val step = capabilities.exposureCompensationStep
+                val scale = remember(evRange, step) { DialScales.ev(evRange, step) }
+                ScaleDial(
+                    label = stringResource(R.string.control_ev),
+                    valueText = evText,
+                    ticks = remember(scale) { scale.stops.map { DialTick(it.label, it.major) } },
+                    index = scale.indexOf(settings.exposureCompensation.toLong()),
+                    onIndexChange = { viewModel.setExposureCompensation(scale[it].value.toInt()) },
+                    onAuto = { viewModel.setExposureCompensation(0) },
+                    isAuto = settings.exposureCompensation == 0,
+                    enabled = evSupported && !settings.isManualExposure,
+                    disabledReason = if (evSupported) stringResource(R.string.ev_off_in_manual) else unsupported,
+                    trackColors = EV_TRACK,
+                )
+            }
             ProDial.WB -> WhiteBalanceControls(capabilities, settings.whiteBalance, viewModel::setWhiteBalance, unsupported)
             null -> Unit
         }
@@ -345,16 +361,29 @@ private fun WhiteBalanceControls(
     }
 
     if (current is WhiteBalance.Kelvin) {
-        LabeledSlider(
+        val scale = remember { DialScales.kelvin() }
+        ScaleDial(
             label = stringResource(R.string.wb_kelvin),
             valueText = "${current.temperature} K",
-            value = (current.temperature - WhiteBalance.Kelvin.MIN).toFloat() / (WhiteBalance.Kelvin.MAX - WhiteBalance.Kelvin.MIN),
-            onValueChange = { f ->
-                val kelvin = WhiteBalance.Kelvin.MIN + (f * (WhiteBalance.Kelvin.MAX - WhiteBalance.Kelvin.MIN)).roundToInt()
-                onChange(WhiteBalance.Kelvin((kelvin / KELVIN_STEP) * KELVIN_STEP))
-            },
+            ticks = remember(scale) { scale.stops.map { DialTick(it.label, it.major) } },
+            index = scale.indexOf(current.temperature.toLong()),
+            onIndexChange = { onChange(WhiteBalance.Kelvin(scale[it].value.toInt())) },
+            // Low settings cool the photo and high ones warm it, so the band shows the result.
+            trackColors = KELVIN_TRACK,
         )
     }
+}
+
+/** The light meter's reading; reads the histogram itself, so only this line redraws per frame. */
+@Composable
+private fun MeterReading(histogramOf: () -> Histogram?) {
+    val ev = ExposureMeter.offsetEv(histogramOf()) ?: return
+    val off = kotlin.math.abs(ev) >= METER_WARN_EV
+    Text(
+        stringResource(R.string.pro_meter, ExposureMeter.format(ev)),
+        style = MaterialTheme.typography.labelSmall,
+        color = if (off) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 /** Luminance histogram drawn as bars, scaled to the tallest bucket. */
@@ -388,4 +417,7 @@ private fun WhiteBalancePreset.label(): Int = when (this) {
 }
 
 private const val DEFAULT_KELVIN = 5500
-private const val KELVIN_STEP = 50
+private const val METER_WARN_EV = 1f
+
+private val EV_TRACK = listOf(Color(0xFF1A1A1A), Color(0xFF808080), Color(0xFFF5F5F5))
+private val KELVIN_TRACK = listOf(Color(0xFF4F8DFF), Color(0xFFDDE6FF), Color(0xFFFFF1D6), Color(0xFFFFA43A))
