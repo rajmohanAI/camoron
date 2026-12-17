@@ -14,9 +14,9 @@ import kotlin.math.sqrt
  * left is the object's outer shape (its "visual hull"), and each point of its surface takes its
  * colour from the photos that see it best.
  *
- * The photos are treated as seen from far away (no perspective) and each is lined up on its
- * object's outline, so the camera only has to stay roughly level and roughly pointed at the
- * object; the distance may change from shot to shot. Hollows that no outline shows, such as the
+ * The photos are treated as seen from far away (no perspective) and each is scaled to its
+ * object's outline, so the distance may change from shot to shot; the camera should stay
+ * pointed at the object's middle, as Object mode guides. Hollows that no outline shows, such as the
  * inside of a cup, come out filled.
  *
  * World axes while building: y up; at the first shot the camera looks along -z with x to its
@@ -155,7 +155,7 @@ object ObjectHull {
     private const val PAD = 2
     private const val MASK_ON = 0.5f
 
-    /** [view] placed so its outline's middle is the world's middle, or null if it shows no object. */
+    /** [view] scaled to its outline and centred on the object, or null if it shows no object. */
     private fun lineUp(view: ScanView): View? {
         var minX = Int.MAX_VALUE; var maxX = -1
         var minY = Int.MAX_VALUE; var maxY = -1
@@ -176,7 +176,10 @@ object ObjectHull {
         val tilt = Math.toRadians((-view.pitchDegrees).coerceIn(-80f, 80f).toDouble())
         return View(
             source = view,
-            centreX = (minX + maxX + 1) / 2f,
+            // The camera is aimed at the object, so the picture's middle is the best guess at its
+            // middle, even when a handle or spout sticks out one side; only when the outline is
+            // clearly off to one side is its own middle used instead.
+            centreX = if (view.width / 2f in (minX + 1f)..(maxX.toFloat())) view.width / 2f else (minX + maxX + 1) / 2f,
             centreY = (minY + maxY + 1) / 2f,
             scale = (maxY - minY + 1) / 2f,
             cosYaw = cos(yaw).toFloat(),
