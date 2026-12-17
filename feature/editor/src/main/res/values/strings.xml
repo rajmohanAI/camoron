@@ -140,7 +140,7 @@
     <string name="scan3d_build">Build</string>
     <string name="scan3d_pick">Choose photos instead</string>
     <string name="scan3d_pick_hint">8 to 36 photos taken in order as you walk once round the object, keeping it in the middle and the whole of it in view.</string>
-    <string name="scan3d_triangles">%1$,d triangles</string>
+    <string name="scan3d_triangles">%1$s triangles</string>
     <string name="scan3d_building">Building your 3D model</string>
     <string name="scan3d_stage_reading">Reading the photos…</string>
     <string name="scan3d_stage_finding">Finding the object in each photo…</string>
@@ -160,8 +160,5 @@
     <string name="scan3d_delete">Delete</string>
     <string name="scan3d_share_title">Share 3D model</string>
     <string name="scan3d_no_viewer">No app on this phone opens 3D models. Share the .glb instead.</string>
-    <plurals name="scan3d_photos">
-        <item quantity="one">%1$d photo · %2$d%% of the way round</item>
-        <item quantity="other">%1$d photos · %2$d%% of the way round</item>
-    </plurals>
+    <string name="scan3d_photos">%1$d photos, %2$s of the way round</string>
 </resources>

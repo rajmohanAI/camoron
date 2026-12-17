@@ -63,7 +63,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -81,6 +80,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.DateFormat
+import java.text.NumberFormat
 import java.util.Date
 
 /**
@@ -177,7 +177,7 @@ private fun ScanList(
                 Card(
                     cover = model.coverUri,
                     title = formatDate(model.createdMillis),
-                    subtitle = stringResource(R.string.scan3d_triangles, model.triangles),
+                    subtitle = stringResource(R.string.scan3d_triangles, NumberFormat.getIntegerInstance().format(model.triangles)),
                     onClick = { onOpen(model) },
                 )
             }
@@ -199,7 +199,7 @@ private fun ScanList(
             Card(
                 cover = set.shots.firstOrNull()?.uri,
                 title = if (set.takenMillis > 0) formatDate(set.takenMillis) else set.id,
-                subtitle = pluralStringResource(R.plurals.scan3d_photos, set.shots.size, set.shots.size, (set.coverage * 100).toInt()),
+                subtitle = stringResource(R.string.scan3d_photos, set.shots.size, NumberFormat.getPercentInstance().format(set.coverage.toDouble())),
                 action = stringResource(R.string.scan3d_build),
                 onClick = { onBuild(set) },
             )
