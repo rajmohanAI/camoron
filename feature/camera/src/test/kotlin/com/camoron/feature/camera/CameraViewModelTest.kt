@@ -93,7 +93,13 @@ class CameraViewModelTest {
             return frames.first()
         }
         val previewStrengths = mutableListOf<Float>()
-        override suspend fun portraitPreview(pixels: IntArray, width: Int, height: Int, strength: Float, focus: com.camoron.domain.model.ImagePoint?): IntArray? {
+        val subjectFocus = mutableListOf<com.camoron.domain.model.ImagePoint?>()
+        override suspend fun portraitSubject(pixels: IntArray, width: Int, height: Int, focus: com.camoron.domain.model.ImagePoint?): FloatArray? {
+            subjectFocus += focus
+            // The left half of the frame is the subject.
+            return FloatArray(width * height) { if (it % width < width / 2) 1f else 0f }
+        }
+        override suspend fun portraitOverlay(pixels: IntArray, width: Int, height: Int, mask: FloatArray, strength: Float): IntArray? {
             previewStrengths += strength
             return IntArray(width * height)
         }
@@ -299,11 +305,30 @@ class CameraViewModelTest {
     fun `the portrait preview blurs as much as the aperture slider says`() = runTest {
         val vm = viewModel()
         vm.setMode(CaptureMode.PORTRAIT)
+        val frame = IntArray(8 * 8) { if (it % 8 < 4) 0xFF202020.toInt() else 0xFFC0C0C0.toInt() }
+        // Nothing is blurred before the subject has been found.
+        assertThat(vm.livePortrait.render(frame, 8, 8)).isNull()
+        vm.livePortrait.findSubject(frame, 8, 8)
         vm.setPortraitAperture(1.8f)
-        assertThat(vm.portraitPreview(IntArray(4), 2, 2)).hasLength(4)
+        assertThat(vm.livePortrait.render(frame, 8, 8)).hasLength(64)
         vm.setPortraitAperture(3.6f)
-        vm.portraitPreview(IntArray(4), 2, 2)
+        vm.livePortrait.render(frame, 8, 8)
         assertThat(processor.previewStrengths).containsExactly(1f, 0.5f).inOrder()
+        val stats = vm.portraitStats()
+        assertThat(stats.frames).isEqualTo(3)
+        assertThat(stats.blurred).isEqualTo(2)
+        assertThat(stats.found).isEqualTo(1)
+    }
+
+    @Test
+    fun `leaving portrait forgets the subject`() = runTest {
+        val vm = viewModel()
+        vm.setMode(CaptureMode.PORTRAIT)
+        val frame = IntArray(8 * 8) { if (it % 8 < 4) 0xFF202020.toInt() else 0xFFC0C0C0.toInt() }
+        vm.livePortrait.findSubject(frame, 8, 8)
+        assertThat(vm.livePortrait.render(frame, 8, 8)).isNotNull()
+        vm.livePortrait.stop()
+        assertThat(vm.livePortrait.render(frame, 8, 8)).isNull()
     }
 
     @Test

@@ -26,9 +26,13 @@ class CaptureAndSavePhoto @Inject constructor(
     /** One photo is processed and saved at a time, so quick shots don't pile up full-size images in memory. */
     private val saving = Mutex()
 
-    /** Portrait's live viewfinder blur; see [PhotoProcessor.portraitPreview]. */
-    suspend fun portraitPreview(pixels: IntArray, width: Int, height: Int, strength: Float, focus: ImagePoint? = null): IntArray? =
-        processor.portraitPreview(pixels, width, height, strength, focus)
+    /** Portrait's live viewfinder subject; see [PhotoProcessor.portraitSubject]. */
+    suspend fun portraitSubject(pixels: IntArray, width: Int, height: Int, focus: ImagePoint? = null): FloatArray? =
+        processor.portraitSubject(pixels, width, height, focus)
+
+    /** Portrait's live viewfinder blur; see [PhotoProcessor.portraitOverlay]. */
+    suspend fun portraitOverlay(pixels: IntArray, width: Int, height: Int, mask: FloatArray, strength: Float): IntArray? =
+        processor.portraitOverlay(pixels, width, height, mask, strength)
 
     /**
      * Returns the gallery URI of the JPEG; the DNG, if any, is saved alongside it untouched (RAW keeps

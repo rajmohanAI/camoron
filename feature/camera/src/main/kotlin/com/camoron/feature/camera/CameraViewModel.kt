@@ -40,6 +40,7 @@ import com.camoron.domain.model.VideoResolution
 import com.camoron.domain.model.VideoSpec
 import com.camoron.domain.model.WhiteBalance
 import com.camoron.domain.model.ZoomPreset
+import com.camoron.domain.portrait.PortraitTracker
 import com.camoron.domain.repository.CameraController
 import com.camoron.domain.repository.LocationProvider
 import com.camoron.domain.repository.MediaRepository
@@ -75,6 +76,9 @@ import kotlin.math.cos
 import kotlin.math.sqrt
 import kotlin.math.sign
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import javax.inject.Inject
 
 /** Capture modes in carousel order. Video modes record; the rest take photos. */
@@ -845,18 +849,56 @@ class CameraViewModel @Inject constructor(
         _uiState.update { it.copy(portraitAperture = aperture) }
     }
 
+    /** Keeps the live blur on the subject between the models' masks; see [PortraitTracker]. */
+    private val portraitTracker = PortraitTracker()
+    private val portraitCounters = PortraitCounters()
+
     /**
-     * Portrait's live viewfinder blur for a small copy of the picture, at the aperture the slider
-     * shows, so moving it changes the preview as it will change the photo. Null leaves it sharp.
+     * Portrait's live viewfinder blur, driven by the viewfinder: [LivePortrait.findSubject] runs
+     * the models on a frame whenever they are free, and [LivePortrait.render] blurs every frame
+     * around the subject as it is now, at the aperture the slider shows.
      */
-    suspend fun portraitPreview(pixels: IntArray, width: Int, height: Int): IntArray? {
-        val aperture = _uiState.value.portraitAperture
-        // The preview frame is the same upright picture the user tapped, so the tap applies as is.
-        val focus = _uiState.value.portraitFocus
-        return runCatching {
-            captureAndSave.portraitPreview(pixels, width, height, PhotoAdjustments.DEFAULT_APERTURE / aperture, focus)
-        }.getOrNull()
+    val livePortrait: LivePortrait = object : LivePortrait {
+        override suspend fun findSubject(pixels: IntArray, width: Int, height: Int) {
+            // The preview frame is the same upright picture the user tapped, so the tap applies as is.
+            val focus = _uiState.value.portraitFocus
+            val started = System.nanoTime()
+            val mask = runCatching { captureAndSave.portraitSubject(pixels, width, height, focus) }.getOrNull()
+            // Portrait closed while the models worked: leave the tracker cleared.
+            currentCoroutineContext().ensureActive()
+            portraitCounters.found(System.nanoTime() - started, mask != null)
+            // A tap on another subject while the models worked: this mask is for the old one.
+            if (focus != _uiState.value.portraitFocus) return
+            if (mask == null) {
+                portraitTracker.clear()
+                return
+            }
+            withContext(Dispatchers.Default) {
+                portraitTracker.setSubject(mask, PortraitTracker.luma(pixels, width * height), width, height)
+            }
+        }
+
+        override suspend fun render(pixels: IntArray, width: Int, height: Int): IntArray? {
+            val started = System.nanoTime()
+            val mask = withContext(Dispatchers.Default) {
+                portraitTracker.follow(PortraitTracker.luma(pixels, width * height), width, height)
+            }
+            val strength = PhotoAdjustments.DEFAULT_APERTURE / _uiState.value.portraitAperture
+            val overlay = mask?.let {
+                runCatching { captureAndSave.portraitOverlay(pixels, width, height, it, strength) }.getOrNull()
+            }
+            portraitCounters.rendered(System.nanoTime() - started, overlay != null)
+            return overlay
+        }
+
+        override fun stop() = portraitTracker.clear()
     }
+
+    /** How the live Portrait blur has been doing since Portrait was opened; for the tester's report. */
+    fun portraitStats(): PortraitLiveStats = portraitCounters.snapshot()
+
+    /** Starts [portraitStats] afresh. */
+    fun resetPortraitStats() = portraitCounters.reset()
 
     fun setPortraitExposure(steps: Int) {
         _uiState.update { it.copy(portraitExposure = steps) }

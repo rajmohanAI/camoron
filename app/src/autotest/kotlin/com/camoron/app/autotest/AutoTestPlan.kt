@@ -13,7 +13,15 @@ import com.camoron.domain.model.ZoomPreset
 import com.camoron.feature.camera.CaptureMode
 
 /** What a test step does once its mode and settings are in place. */
-enum class TestAction { PHOTO, VIDEO, PANORAMA }
+enum class TestAction {
+    PHOTO,
+    VIDEO,
+    PANORAMA,
+    /** Watches Portrait's live blur for a few seconds and reports its speed and whether it found a subject. */
+    PORTRAIT_LIVE,
+    /** Runs Portrait's moving-subject check (a simulated subject crossing the frame) on this phone. */
+    PORTRAIT_MOTION,
+}
 
 /** One thing set up before a step's capture, and undone after it. */
 sealed interface StepSetup {
@@ -111,6 +119,9 @@ object AutoTestPlan {
                 CaptureMode.PORTRAIT -> {
                     add(mode, "", "$name (f/1.8)")
                     add(mode, "-f1", "$name, strongest blur (f/1.0)", setup = StepSetup.Aperture(1.0f))
+                    add(mode, "-live", "$name live blur speed", TestAction.PORTRAIT_LIVE)
+                    // The same on either camera: once is enough.
+                    if (back) add(mode, "-motion", "$name blur on a moving subject (simulated)", TestAction.PORTRAIT_MOTION)
                 }
                 CaptureMode.PRO -> {
                     add(mode, "", "$name, Auto")
