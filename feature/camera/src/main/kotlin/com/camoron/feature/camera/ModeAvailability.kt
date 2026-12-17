@@ -15,7 +15,7 @@ internal data class MotionSensors(
 
 /**
  * The capture modes this phone can really do with [camera]'s side (front or back) open. A mode
- * the hardware can't support is left out, so the mode row and More sheet never offer something
+ * the hardware can't support is left out, so the mode row and More wheel never offer something
  * that would only say "unavailable". Modes Camoron does in software (Portrait, Night, Slow motion,
  * Timelapse, Geo Tag) work on every camera.
  *

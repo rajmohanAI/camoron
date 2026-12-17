@@ -82,6 +82,16 @@ class AutoTestPlanTest {
     @Test
     fun `video steps record for a set time`() {
         val steps = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.VIDEO, CaptureMode.TIMELAPSE), camera(LensFacing.BACK), emptyList())
-        assertThat(steps.all { it.action == TestAction.VIDEO && it.recordSeconds > 0 }).isTrue()
+        assertThat(steps.filter { it.action != TestAction.MODE_WHEEL }.all { it.action == TestAction.VIDEO && it.recordSeconds > 0 }).isTrue()
+    }
+
+    @Test
+    fun `the More wheel is checked first on each side that has More modes`() {
+        val withMore = AutoTestPlan.stepsFor(LensFacing.FRONT, setOf(CaptureMode.PHOTO, CaptureMode.TIMELAPSE), camera(LensFacing.FRONT), emptyList())
+        assertThat(withMore.first().action).isEqualTo(TestAction.MODE_WHEEL)
+        assertThat(withMore.first().id).isEqualTo("front-more-wheel")
+        assertThat(withMore.count { it.action == TestAction.MODE_WHEEL }).isEqualTo(1)
+        val noMore = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.PHOTO, CaptureMode.VIDEO), camera(LensFacing.BACK), emptyList())
+        assertThat(noMore.none { it.action == TestAction.MODE_WHEEL }).isTrue()
     }
 }
