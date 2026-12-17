@@ -11,12 +11,17 @@ import com.camoron.domain.model.TimelapseSpeed
 import com.camoron.domain.model.VideoResolution
 import com.camoron.domain.model.ZoomPreset
 import com.camoron.feature.camera.CaptureMode
+import com.camoron.feature.camera.MoreWheel
 
-/** What a test step does once its mode and settings are in place. */
+/**
+ * What a test step does once its mode and settings are in place. MODE_WHEEL turns the More wheel
+ * to each of its modes and opens it, as a finger on the wheel would.
+ */
 enum class TestAction {
     PHOTO,
     VIDEO,
     PANORAMA,
+    MODE_WHEEL,
     /** Watches Portrait's live blur for a few seconds and reports its speed and whether it found a subject. */
     PORTRAIT_LIVE,
     /** Runs Portrait's moving-subject check (a simulated subject crossing the frame) on this phone. */
@@ -90,6 +95,10 @@ object AutoTestPlan {
         val steps = mutableListOf<TestStep>()
         fun add(mode: CaptureMode, suffix: String, title: String, action: TestAction = TestAction.PHOTO, setup: StepSetup? = null, seconds: Int = 0) {
             steps += TestStep("$side-${mode.name.lowercase().replace('_', '-')}$suffix", title, facing, mode, action, setup, seconds)
+        }
+        // First, More's wheel: every More mode on this side can be turned to and opens.
+        if (MoreWheel.modes(available).isNotEmpty()) {
+            steps += TestStep("$side-more-wheel", "More wheel: turn to each mode and open it", facing, CaptureMode.PHOTO, TestAction.MODE_WHEEL)
         }
         for (mode in ORDER) {
             if (mode !in available) continue
