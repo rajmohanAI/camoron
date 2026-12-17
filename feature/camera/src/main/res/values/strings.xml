@@ -91,6 +91,7 @@
     <string name="control_wb">White balance</string>
     <string name="control_auto">Auto</string>
     <string name="unsupported_on_camera">Not supported on this camera</string>
+    <string name="pro_meter">Meter %1$s EV</string>
     <string name="ev_off_in_manual">Off while ISO or shutter is manual</string>
     <string name="wb_auto">Auto</string>
     <string name="wb_daylight">Daylight</string>
