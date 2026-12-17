@@ -20,7 +20,7 @@ import kotlin.math.roundToInt
  * What a test step does once its mode and settings are in place. MODE_WHEEL turns the More wheel
  * to each of its modes and opens it, as a finger on the wheel would.
  */
-enum class TestAction { PHOTO, VIDEO, PANORAMA, MODE_WHEEL }
+enum class TestAction { PHOTO, VIDEO, PANORAMA, OBJECT, MODE_WHEEL }
 
 /** One thing set up before a step's capture, and undone after it. */
 sealed interface StepSetup {
@@ -80,6 +80,7 @@ object AutoTestPlan {
         CaptureMode.DUAL,
         CaptureMode.SKY,
         CaptureMode.PANORAMA,
+        CaptureMode.OBJECT,
         CaptureMode.VIDEO,
         CaptureMode.CINEMATIC,
         CaptureMode.SLOW_MOTION,
@@ -145,6 +146,7 @@ object AutoTestPlan {
                     if (camera != null) proDialSteps(camera).forEach { (suffix, title, setup) -> add(mode, suffix, "$name, $title", setup = setup) }
                 }
                 CaptureMode.PANORAMA -> add(mode, "", "$name (start and stop; a tripod can't sweep)", TestAction.PANORAMA)
+                CaptureMode.OBJECT -> add(mode, "", "$name (start, first angle saved, stop; a tripod can't walk round)", TestAction.OBJECT)
                 CaptureMode.VIDEO -> {
                     add(mode, "", "$name, 1080p, ${VIDEO_SECONDS}s", TestAction.VIDEO, seconds = VIDEO_SECONDS)
                     if (camera?.videoResolutions?.contains(VideoResolution.UHD) == true) {
@@ -232,6 +234,7 @@ object AutoTestPlan {
         CaptureMode.GEOTAG -> "Geo Tag"
         CaptureMode.PRO -> "Pro"
         CaptureMode.PANORAMA -> "Panorama"
+        CaptureMode.OBJECT -> "AR Object"
         CaptureMode.SKY -> "Sky view"
     }
 

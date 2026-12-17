@@ -134,6 +134,7 @@ class AutoTestRunner(
                         TestAction.PHOTO -> takePhoto(step)
                         TestAction.VIDEO -> recordVideo(step)
                         TestAction.PANORAMA -> sweepPanorama()
+                        TestAction.OBJECT -> captureObject()
                         TestAction.MODE_WHEEL -> turnWheel()
                     }
                     status = outcome.first
@@ -303,6 +304,37 @@ class AutoTestRunner(
         }
     }
 
+    /**
+     * On a tripod the phone can't walk round the object, so this checks the capture starts, takes and
+     * saves the first angle into its own set, and stops cleanly.
+     */
+    private suspend fun captureObject(): Triple<StepStatus, String, String?> {
+        vm.eventConsumed()
+        vm.onShutter()
+        val started = withTimeoutOrNull(SETTING_TIMEOUT_MS * 2) { vm.uiState.first { it.objectCapturing || it.event != null } }
+            ?: return Triple(StepStatus.FAIL, "The object capture didn't start", null)
+        if (!started.objectCapturing) {
+            val event = started.event
+            vm.eventConsumed()
+            return Triple(StepStatus.FAIL, "The object capture didn't start: $event (no rotation sensor reading?)", null)
+        }
+        delay(PANORAMA_HOLD_MS)
+        val angles = state.objectGuide?.taken?.size ?: 0
+        vm.onShutter()
+        val event = withTimeoutOrNull(SAVE_TIMEOUT_MS) { vm.uiState.first { it.event != null && !it.objectCapturing }.event }
+        vm.eventConsumed()
+        return when (event) {
+            is CameraEvent.ObjectCaptured -> Triple(
+                StepStatus.PASS,
+                "Took $angles angle(s), saved ${event.shots} photo(s) as set ${event.setId} in DCIM/Camoron Objects",
+                event.uri,
+            )
+            CameraEvent.CaptureFailed -> Triple(StepStatus.FAIL, "The app said the object capture failed", null)
+            null -> Triple(StepStatus.FAIL, "The object capture didn't finish in ${SAVE_TIMEOUT_MS / 1000}s", null)
+            else -> Triple(StepStatus.FAIL, "Unexpected result: $event", null)
+        }
+    }
+
     /** Applies [setup]; false when the camera wouldn't take it. */
     private suspend fun apply(setup: StepSetup): Boolean = when (setup) {
         is StepSetup.Flash -> cycleUntil({ it.flash == setup.mode }, vm::cycleFlash)
@@ -460,6 +492,10 @@ class AutoTestRunner(
             vm.onShutter()
             withTimeoutOrNull(SAVE_TIMEOUT_MS) { vm.uiState.first { !it.panoramaSweeping } }
         }
+        if (state.objectCapturing) {
+            vm.onShutter()
+            withTimeoutOrNull(SAVE_TIMEOUT_MS) { vm.uiState.first { !it.objectCapturing } }
+        }
         if (state.countdown != null) vm.onShutter()
         vm.eventConsumed()
     }
@@ -503,7 +539,7 @@ class AutoTestRunner(
 
     private fun stepBudget(step: TestStep): Long = when (step.action) {
         TestAction.VIDEO -> step.recordSeconds * 1000L + 2 * SAVE_TIMEOUT_MS + 2 * OPEN_TIMEOUT_MS
-        TestAction.PANORAMA -> PANORAMA_HOLD_MS + SAVE_TIMEOUT_MS + 2 * OPEN_TIMEOUT_MS
+        TestAction.PANORAMA, TestAction.OBJECT -> PANORAMA_HOLD_MS + SAVE_TIMEOUT_MS + 2 * OPEN_TIMEOUT_MS
         TestAction.PHOTO -> photoTimeout(step) + SAVE_TIMEOUT_MS + 3 * OPEN_TIMEOUT_MS
         TestAction.MODE_WHEEL -> (CaptureMode.entries.size + 2) * (OPEN_TIMEOUT_MS + SETTING_TIMEOUT_MS)
     }

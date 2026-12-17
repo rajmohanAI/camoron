@@ -72,6 +72,11 @@ class CameraViewModelTest {
         var saved = 0
         val finishedVideos = mutableListOf<Boolean>()
         override suspend fun save(image: CapturedImage): String = "content://saved/${++saved}"
+        val albumSaves = mutableListOf<Triple<String, String, String?>>()
+        override suspend fun saveToAlbum(image: CapturedImage, album: String, name: String, comment: String?): String {
+            albumSaves += Triple(album, name, comment)
+            return "content://object/${albumSaves.size}"
+        }
         override suspend fun createVideo(timestampMillis: Long) = object : PendingVideo {
             override val fileDescriptor = FileDescriptor()
             override suspend fun finish(keep: Boolean): String? {
@@ -225,6 +230,64 @@ class CameraViewModelTest {
         runCurrent()
         val yaws = processor.stitched.single()
         assertThat(yaws[1]).isWithin(1e-3f).of((2 * Math.PI).toFloat() - 5.8f)
+    }
+
+    @Test
+    fun `an object capture takes a photo every 15 degrees walked round and saves them as one set`() = runTest {
+        val vm = viewModel()
+        vm.onSurfaceReady(Target(1440, 1080))
+        vm.setMode(CaptureMode.OBJECT)
+        assertThat(vm.uiState.value.showFlashControl).isFalse()
+        vm.onShutter()
+        runCurrent()
+        assertThat(vm.uiState.value.objectCapturing).isTrue()
+        assertThat(vm.uiState.value.objectGuide?.taken).containsExactly(0)
+        assertThat(controller.exposureLocks).containsExactly(true)
+        // Mode and camera stay put while walking round.
+        vm.setMode(CaptureMode.PHOTO)
+        assertThat(vm.uiState.value.mode).isEqualTo(CaptureMode.OBJECT)
+
+        // Walk slowly round to 50°: photos at 15°, 30° and 45°.
+        for (i in 1..50) {
+            rotation.yaw = Math.toRadians(i.toDouble()).toFloat()
+            advanceTimeBy(80)
+        }
+        assertThat(vm.uiState.value.objectGuide?.taken).containsExactly(0, 1, 2, 3)
+
+        vm.onShutter()
+        advanceTimeBy(200)
+        runCurrent()
+        assertThat(vm.uiState.value.objectCapturing).isFalse()
+        assertThat(rotation.listening).isFalse()
+        assertThat(controller.exposureLocks).containsExactly(true, false).inOrder()
+        val saves = media.albumSaves
+        assertThat(saves).hasSize(4)
+        assertThat(saves.map { it.first }.toSet()).hasSize(1)
+        val set = saves.first().first
+        assertThat(saves[1].second).isEqualTo("${set}_01_015")
+        assertThat(saves[3].third).isEqualTo("camoron-object set=$set yaw=45 pitch=0 slot=03 of=24")
+        assertThat(vm.uiState.value.event).isEqualTo(CameraEvent.ObjectCaptured(set, 4, "content://object/4"))
+        assertThat(vm.uiState.value.photosSaving).isEqualTo(0)
+    }
+
+    @Test
+    fun `an object capture waits while the phone turns too fast`() = runTest {
+        val vm = viewModel()
+        vm.onSurfaceReady(Target(1440, 1080))
+        vm.setMode(CaptureMode.OBJECT)
+        vm.onShutter()
+        runCurrent()
+        // A sudden swing straight to 15°: too fast for a sharp photo.
+        rotation.yaw = Math.toRadians(15.0).toFloat()
+        advanceTimeBy(50)
+        assertThat(vm.uiState.value.objectGuide?.tooFast).isTrue()
+        assertThat(vm.uiState.value.objectGuide?.taken).containsExactly(0)
+        // Held there, it settles and the photo is taken.
+        advanceTimeBy(1_000)
+        assertThat(vm.uiState.value.objectGuide?.taken).containsExactly(0, 1)
+        assertThat(vm.uiState.value.objectGuide?.tooFast).isFalse()
+        vm.onShutter()
+        advanceTimeBy(200)
     }
 
     @Test

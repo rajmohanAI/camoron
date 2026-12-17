@@ -26,6 +26,7 @@ import com.camoron.domain.model.LensFacing
 import com.camoron.domain.model.LookMatrix
 import com.camoron.domain.model.ManualSettings
 import com.camoron.domain.model.NightSetting
+import com.camoron.domain.model.ObjectCapturePlan
 import com.camoron.domain.model.PanoramaPlan
 import com.camoron.domain.model.ProPreset
 import com.camoron.domain.model.PhotoAdjustments
@@ -53,6 +54,7 @@ import com.camoron.domain.usecase.PlanZoomPresets
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,11 +73,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.cos
 import kotlin.math.sqrt
 import kotlin.math.sign
 import kotlinx.coroutines.Dispatchers
 import javax.inject.Inject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** Capture modes in carousel order. Video modes record; the rest take photos. */
 enum class CaptureMode(val video: VideoKind? = null) {
@@ -99,6 +105,11 @@ enum class CaptureMode(val video: VideoKind? = null) {
     GEOTAG,
     PRO,
     PANORAMA,
+    /**
+     * AR object capture: walk once around an object and a photo is taken at every 15°, guided by a
+     * ring drawn around it; the set is saved together for building a 3D model.
+     */
+    OBJECT,
     /** The camera with the stars, planets and constellations it points at named on top. */
     SKY;
 
@@ -167,6 +178,8 @@ data class CameraUiState(
     val panoramaGuide: PanoramaGuide? = null,
     /** Pro mode's ready-made starting point last picked, if any. */
     val proPreset: ProPreset? = null,
+    /** AR object capture in progress, for its ring around the object; null when none is running. */
+    val objectGuide: ObjectCaptureGuide? = null,
     /** Panorama sweeps up or down (tilting the phone) instead of sideways. */
     val panoramaVertical: Boolean = false,
     /** System.nanoTime() when the current recording started, or null when not recording. */
@@ -176,6 +189,11 @@ data class CameraUiState(
     val recording: Boolean get() = recordingStartedNanos != null
 
     val panoramaSweeping: Boolean get() = panoramaFrames != null
+
+    val objectCapturing: Boolean get() = objectGuide != null
+
+    /** A panorama or an object capture is running: the mode and camera stay put until it ends. */
+    val sweeping: Boolean get() = panoramaSweeping || objectCapturing
 
     /** How the camera is set up for the current video mode, or null in a photo mode. */
     val videoSpec: VideoSpec?
@@ -187,7 +205,7 @@ data class CameraUiState(
             selectedCamera?.videoResolutions?.contains(VideoResolution.UHD) == true
 
     /** Timer and aspect ratio belong to photos; a panorama takes its own shape. */
-    val showPhotoControls: Boolean get() = !mode.isVideo && mode != CaptureMode.PANORAMA
+    val showPhotoControls: Boolean get() = !mode.isVideo && mode != CaptureMode.PANORAMA && mode != CaptureMode.OBJECT
 
     /** High-Res on a camera that can take bigger photos than usual. */
     val highResActive: Boolean
@@ -266,7 +284,7 @@ data class CameraUiState(
     val showFlashControl: Boolean
         get() = if (mode.isVideo) {
             selectedCamera?.hasFlash == true
-        } else if (mode == CaptureMode.PANORAMA || mode == CaptureMode.SKY || mode == CaptureMode.DETAIL) {
+        } else if (mode == CaptureMode.PANORAMA || mode == CaptureMode.OBJECT || mode == CaptureMode.SKY || mode == CaptureMode.DETAIL) {
             false
         } else {
             selectedCamera?.supportsFlashControl == true && activeExtension == null
@@ -337,6 +355,8 @@ sealed interface CameraEvent {
     data object RecordingFailed : CameraEvent
     /** The phone wasn't turned far enough for a second panorama frame. */
     data object PanoramaTooShort : CameraEvent
+    /** An AR object capture saved [shots] photos as the set [setId]; [uri] is the last of them. */
+    data class ObjectCaptured(val setId: String, val shots: Int, val uri: String) : CameraEvent
 }
 
 /** One-off cues for the UI, such as sounds. */
@@ -391,6 +411,10 @@ class CameraViewModel @Inject constructor(
     /** Set to end the panorama being swept. */
     @Volatile
     private var panoramaStop = false
+
+    /** Set to end the object capture running. */
+    @Volatile
+    private var objectStop = false
 
     /**
      * The app is on screen. Android takes the camera away from apps in the background (and reports
@@ -626,6 +650,7 @@ class CameraViewModel @Inject constructor(
     private fun closeCamera() {
         cancelTimer()
         panoramaStop = true
+        objectStop = true
         retryJob?.cancel()
         openKey = null
         companionJob?.cancel()
@@ -662,7 +687,7 @@ class CameraViewModel @Inject constructor(
     }
 
     fun switchCamera() {
-        if (_uiState.value.recording || _uiState.value.panoramaSweeping) return
+        if (_uiState.value.recording || _uiState.value.sweeping) return
         val current = _uiState.value.selectedCamera ?: return
         val facing = if (current.lensFacing == LensFacing.FRONT) LensFacing.BACK else LensFacing.FRONT
         val target = profile.bestCamera(facing) ?: return
@@ -744,7 +769,7 @@ class CameraViewModel @Inject constructor(
 
     fun setMode(mode: CaptureMode) {
         val before = _uiState.value
-        if (before.recording || before.panoramaSweeping || mode == before.mode) return
+        if (before.recording || before.sweeping || mode == before.mode) return
         val rawBefore = before.rawStream
         _uiState.update { it.copy(mode = mode, portraitFocus = null) }
         if (mode == CaptureMode.SKY || before.mode == CaptureMode.SKY || mode == CaptureMode.GEOTAG || before.mode == CaptureMode.GEOTAG) {
@@ -888,6 +913,10 @@ class CameraViewModel @Inject constructor(
             togglePanorama()
             return
         }
+        if (_uiState.value.mode == CaptureMode.OBJECT) {
+            toggleObjectCapture()
+            return
+        }
         if (cancelTimer()) return
         val state = _uiState.value
         if (state.isCapturing || state.cameraState !is CameraState.Previewing) return
@@ -1021,6 +1050,115 @@ class CameraViewModel @Inject constructor(
                 lastCaptureUri = uri ?: it.lastCaptureUri,
                 instantThumbnail = if (uri != null) null else it.instantThumbnail,
                 event = if (uri != null) CameraEvent.Saved(uri) else CameraEvent.CaptureFailed,
+            )
+        }
+    }
+
+    /** Object capture: the first tap starts walking round the object, the next one (or the last angle) finishes it. */
+    private fun toggleObjectCapture() {
+        val state = _uiState.value
+        if (state.objectCapturing) {
+            objectStop = true
+            return
+        }
+        if (state.isCapturing || state.cameraState !is CameraState.Previewing) return
+        if (!rotation.start()) {
+            DiagnosticLog.info(TAG, "No rotation sensor for an object capture")
+            _uiState.update { it.copy(event = CameraEvent.CaptureFailed) }
+            return
+        }
+        objectStop = false
+        _uiState.update { it.copy(objectGuide = ObjectCaptureGuide()) }
+        viewModelScope.launch { captureObject(state) }
+    }
+
+    /**
+     * Takes a photo at once and then one at each further 15° the phone's heading turns as the user
+     * walks round the object, either way round, waiting while the phone turns too fast for a sharp
+     * photo. Exposure is held so the set matches. Each photo is saved as soon as it is taken, named
+     * and tagged (EXIF UserComment) with its angle, so a set survives the camera going mid-way.
+     */
+    private suspend fun captureObject(state: CameraUiState) {
+        val front = state.selectedCamera?.lensFacing == LensFacing.FRONT
+        val setId = OBJECT_SET_PREFIX + SimpleDateFormat(OBJECT_SET_TIME, Locale.US).format(Date())
+        val taken = mutableSetOf<Int>()
+        val started = SystemClock.elapsedRealtime()
+        // Photos are written one at a time behind the capture, so walking on isn't held up by saving.
+        val queue = Channel<ObjectShot>(Channel.UNLIMITED)
+        var saved = 0
+        var lastUri: String? = null
+        val saver = viewModelScope.launch {
+            for ((frame, slot, comment) in queue) {
+                val name = "%s_%02d_%03d".format(Locale.US, setId, slot, ObjectCapturePlan.degrees(slot))
+                runCatching { media.saveToAlbum(frame, setId, name, comment) }
+                    .onSuccess { uri ->
+                        saved++
+                        lastUri = uri
+                        _uiState.update { it.copy(lastCaptureUri = uri) }
+                    }
+                    .onFailure { DiagnosticLog.record(TAG, "Couldn't save object photo $name", it) }
+            }
+        }
+        _uiState.update { it.copy(photosSaving = it.photosSaving + 1) }
+        try {
+            camera.lockExposure(true)
+            var last = awaitHeading { rotation.cameraYaw(front) }
+            if (last == null) {
+                DiagnosticLog.info(TAG, "The rotation sensor didn't report")
+                objectStop = true
+            }
+            var around = 0f
+            var rate = 0f
+            var lastTime = SystemClock.elapsedRealtime()
+            while (!objectStop && !ObjectCapturePlan.complete(taken)) {
+                val slot = ObjectCapturePlan.due(around, taken)
+                if (slot != null && rate <= ObjectCapturePlan.MAX_TURN_RATE) {
+                    if (state.shutterSoundOn) _effects.tryEmit(CameraEffect.SHUTTER)
+                    val frame = captureAndSave.captureFrame(deviceRotation)
+                    taken += slot
+                    val pitch = rotation.cameraPitch(front)?.let { Math.toDegrees(it.toDouble()).roundToInt() } ?: 0
+                    queue.trySend(
+                        ObjectShot(
+                            frame,
+                            slot,
+                            "camoron-object set=$setId yaw=${ObjectCapturePlan.degrees(slot)} pitch=$pitch " +
+                                "slot=%02d of=${ObjectCapturePlan.SHOTS}".format(Locale.US, slot),
+                        ),
+                    )
+                    _uiState.update { s -> s.copy(objectGuide = s.objectGuide?.copy(taken = taken.toSet())) }
+                }
+                delay(OBJECT_POLL_MS)
+                val now = rotation.cameraYaw(front) ?: continue
+                val time = SystemClock.elapsedRealtime()
+                val turn = PanoramaPlan.wrap(now - (last ?: now))
+                // Eased, so one jittery reading doesn't hold a photo back.
+                val seconds = ((time - lastTime).takeIf { it > 0 } ?: OBJECT_POLL_MS) / 1000f
+                rate = rate * (1 - RATE_EASING) + abs(turn) / seconds * RATE_EASING
+                around += turn
+                last = now
+                lastTime = time
+                val tooFast = rate > ObjectCapturePlan.MAX_TURN_RATE
+                _uiState.update { s -> s.copy(objectGuide = s.objectGuide?.copy(around = around, tooFast = tooFast)) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Keep the photos taken so far: the camera may have gone mid-way round.
+            DiagnosticLog.record(TAG, "Object capture photo failed", e)
+        } finally {
+            rotation.stop()
+            runCatching { camera.lockExposure(false) }
+            queue.close()
+            _uiState.update { it.copy(objectGuide = null) }
+        }
+        saver.join()
+        DiagnosticLog.info(TAG, "Object capture $setId: $saved of ${taken.size} photos saved in ${SystemClock.elapsedRealtime() - started} ms")
+        val uri = lastUri
+        _uiState.update {
+            it.copy(
+                photosSaving = (it.photosSaving - 1).coerceAtLeast(0),
+                instantThumbnail = if (uri != null) null else it.instantThumbnail,
+                event = if (uri != null) CameraEvent.ObjectCaptured(setId, saved, uri) else CameraEvent.CaptureFailed,
             )
         }
     }
@@ -1429,6 +1567,11 @@ class CameraViewModel @Inject constructor(
         const val RETRY_DELAY_MS = 800L
         const val TAG = "Camera"
         const val PANORAMA_POLL_MS = 40L
+        const val OBJECT_POLL_MS = 40L
+        /** How much each new reading moves the eased turning speed. */
+        const val RATE_EASING = 0.4f
+        const val OBJECT_SET_PREFIX = "OBJ_"
+        const val OBJECT_SET_TIME = "yyyyMMdd_HHmmss"
         const val SENSOR_WAIT_MS = 1_000L
         /** Geo Tag looks the place's name up again once the phone is this far from the last lookup. */
         const val PLACE_REFRESH_METRES = 50.0
@@ -1449,6 +1592,19 @@ private const val ZOOM_EPSILON = 0.01f
 
 /** A page from the document scanner: its JPEG and size. */
 class ScannedPage(val jpeg: ByteArray, val width: Int, val height: Int)
+
+/** One object capture photo waiting to be saved, with its slot and the EXIF comment naming its angle. */
+private data class ObjectShot(val frame: CapturedImage, val slot: Int, val comment: String)
+
+/**
+ * The AR object capture ring: the angles (slots of [ObjectCapturePlan]) photographed so far, how far
+ * (radians) the phone has gone round since the first photo, and whether it is turning too fast.
+ */
+data class ObjectCaptureGuide(
+    val taken: Set<Int> = emptySet(),
+    val around: Float = 0f,
+    val tooFast: Boolean = false,
+)
 
 /**
  * The panorama guide: which way the sweep goes (+1 or −1, 0 until the user has turned far enough to

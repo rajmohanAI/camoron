@@ -42,6 +42,11 @@ class MediaStoreRepository @Inject constructor(
 
     override suspend fun save(image: CapturedImage): String = withContext(io) { insertPhoto(image, image.timestampMillis) }
 
+    /** An AR object capture's photos go together in DCIM/Camoron Objects/<album>, ready to copy off as one set. */
+    override suspend fun saveToAlbum(image: CapturedImage, album: String, name: String, comment: String?): String = withContext(io) {
+        insertPhoto(image, image.timestampMillis, folder = "$ALBUMS_FOLDER/$album", fileName = name, comment = comment)
+    }
+
     /**
      * An edited copy is named for when it was saved, so it never collides with the original, but
      * keeps the original's date taken, so gallery apps show it right beside the original.
@@ -50,13 +55,13 @@ class MediaStoreRepository @Inject constructor(
         insertPhoto(image, System.currentTimeMillis())
     }
 
-    private fun insertPhoto(image: CapturedImage, nameMillis: Long): String {
+    private fun insertPhoto(image: CapturedImage, nameMillis: Long, folder: String = FOLDER, fileName: String? = null, comment: String? = null): String {
         val resolver = context.contentResolver
         val (mime, extension) = when (image.format) {
             ImageFormat.JPEG -> "image/jpeg" to "jpg"
             ImageFormat.DNG -> "image/x-adobe-dng" to "dng"
         }
-        val name = PHOTO_PREFIX + SimpleDateFormat(NAME_TIME, Locale.US).format(Date(nameMillis))
+        val name = fileName ?: (PHOTO_PREFIX + SimpleDateFormat(NAME_TIME, Locale.US).format(Date(nameMillis)))
 
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "$name.$extension")
@@ -65,11 +70,11 @@ class MediaStoreRepository @Inject constructor(
             put(MediaStore.Images.Media.WIDTH, image.size.width)
             put(MediaStore.Images.Media.HEIGHT, image.size.height)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/$FOLDER")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/$folder")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             } else {
                 @Suppress("DEPRECATION")
-                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), FOLDER)
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), folder)
                 dir.mkdirs()
                 @Suppress("DEPRECATION")
                 put(MediaStore.Images.Media.DATA, File(dir, "$name.$extension").absolutePath)
@@ -89,6 +94,7 @@ class MediaStoreRepository @Inject constructor(
                 resolver.openFileDescriptor(uri, "rw")?.use { pfd ->
                     ExifInterface(pfd.fileDescriptor).apply {
                         setAttribute(ExifInterface.TAG_SOFTWARE, SOFTWARE)
+                        comment?.let { setAttribute(ExifInterface.TAG_USER_COMMENT, it) }
                         saveAttributes()
                     }
                 }
@@ -237,6 +243,8 @@ class MediaStoreRepository @Inject constructor(
 
     private companion object {
         const val FOLDER = "Camera"
+        /** Where AR object captures keep their sets of photos, one folder per object. */
+        const val ALBUMS_FOLDER = "Camoron Objects"
         /** Same naming as the phone's own camera, so Camoron's shots sort and group with its. */
         const val PHOTO_PREFIX = "IMG_"
         const val VIDEO_PREFIX = "VID_"

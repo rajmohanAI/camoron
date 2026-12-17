@@ -33,6 +33,7 @@
     <string name="mode_timelapse">Timelapse</string>
     <string name="mode_panorama">Panorama</string>
     <string name="mode_sky">Sky</string>
+    <string name="mode_object">AR Object</string>
     <string name="sky_loading">Loading the stars…</string>
     <string name="sky_need_location">Allow location to see what\'s in your sky</string>
     <string name="sky_calibrate">Wave the phone in a figure of eight to steady the compass</string>
@@ -75,6 +76,14 @@
     </plurals>
     <string name="panorama_too_short">Turn the phone slowly to one side after tapping the shutter.</string>
     <string name="cd_finish_panorama">Finish panorama</string>
+    <string name="object_start">Put the object in the frame, tap the shutter, then walk slowly around it</string>
+    <string name="object_progress">%1$d of %2$d angles · keep walking around</string>
+    <string name="object_too_fast">Slow down for a sharp photo</string>
+    <plurals name="object_saved">
+        <item quantity="one">Saved %d photo of the object in DCIM/Camoron Objects</item>
+        <item quantity="other">Saved %d photos of the object in DCIM/Camoron Objects</item>
+    </plurals>
+    <string name="cd_finish_object">Finish object capture</string>
     <string name="cd_start_recording">Start recording</string>
     <string name="cd_stop_recording">Stop recording</string>
     <string name="cd_resolution">Video resolution</string>
