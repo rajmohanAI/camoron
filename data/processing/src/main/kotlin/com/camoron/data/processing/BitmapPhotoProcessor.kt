@@ -23,6 +23,7 @@ import com.camoron.domain.repository.PhotoProcessor
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -160,8 +161,13 @@ class BitmapPhotoProcessor @Inject constructor(
         }
     }
 
-    override suspend fun portraitPreview(pixels: IntArray, width: Int, height: Int, strength: Float, focus: ImagePoint?): IntArray? =
-        withContext(processing) { portraitBlur.preview(pixels, width, height, strength, focus) }
+    // The live look runs on the shared background threads rather than the photo pool, whose low
+    // priority suits finishing a photo but would make the viewfinder lag.
+    override suspend fun portraitSubject(pixels: IntArray, width: Int, height: Int, focus: ImagePoint?): FloatArray? =
+        withContext(Dispatchers.Default) { portraitBlur.previewSubject(pixels, width, height, focus) }
+
+    override suspend fun portraitOverlay(pixels: IntArray, width: Int, height: Int, mask: FloatArray, strength: Float): IntArray? =
+        withContext(Dispatchers.Default) { portraitBlur.previewOverlay(pixels, width, height, mask, strength) }
 
     override suspend fun developRaw(burst: RawBurst): CapturedImage {
         val preview = burst.preview

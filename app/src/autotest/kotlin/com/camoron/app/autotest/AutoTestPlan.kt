@@ -20,7 +20,17 @@ import kotlin.math.roundToInt
  * What a test step does once its mode and settings are in place. MODE_WHEEL turns the More wheel
  * to each of its modes and opens it, as a finger on the wheel would.
  */
-enum class TestAction { PHOTO, VIDEO, PANORAMA, OBJECT, MODE_WHEEL }
+enum class TestAction {
+    PHOTO,
+    VIDEO,
+    PANORAMA,
+    OBJECT,
+    MODE_WHEEL,
+    /** Watches Portrait's live blur for a few seconds and reports its speed and whether it found a subject. */
+    PORTRAIT_LIVE,
+    /** Runs Portrait's moving-subject check (a simulated subject crossing the frame) on this phone. */
+    PORTRAIT_MOTION,
+}
 
 /** One thing set up before a step's capture, and undone after it. */
 sealed interface StepSetup {
@@ -134,6 +144,9 @@ object AutoTestPlan {
                 CaptureMode.PORTRAIT -> {
                     add(mode, "", "$name (f/1.8)")
                     add(mode, "-f1", "$name, strongest blur (f/1.0)", setup = StepSetup.Aperture(1.0f))
+                    add(mode, "-live", "$name live blur speed", TestAction.PORTRAIT_LIVE)
+                    // The same on either camera: once is enough.
+                    if (back) add(mode, "-motion", "$name blur on a moving subject (simulated)", TestAction.PORTRAIT_MOTION)
                 }
                 CaptureMode.PRO -> {
                     add(mode, "", "$name, Auto")

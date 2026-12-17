@@ -96,6 +96,15 @@ class AutoTestPlanTest {
     }
 
     @Test
+    fun `portrait checks its live blur on both cameras and a moving subject once`() {
+        val back = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.PORTRAIT), camera(LensFacing.BACK), emptyList())
+        val front = AutoTestPlan.stepsFor(LensFacing.FRONT, setOf(CaptureMode.PORTRAIT), camera(LensFacing.FRONT), emptyList())
+        assertThat(back.map { it.action }).containsAtLeast(TestAction.PORTRAIT_LIVE, TestAction.PORTRAIT_MOTION)
+        assertThat(front.map { it.action }).contains(TestAction.PORTRAIT_LIVE)
+        assertThat(front.map { it.action }).doesNotContain(TestAction.PORTRAIT_MOTION)
+    }
+
+    @Test
     fun `pro dials are each tested at a real click, only where the camera has them`() {
         val manual = camera(LensFacing.BACK).copy(
             isoRange = 50..3200,

@@ -9,6 +9,7 @@ import com.camoron.domain.model.ManualSettings
 import com.camoron.domain.model.PhotoAdjustments
 import com.camoron.domain.model.ProPreset
 import com.camoron.domain.model.VideoResolution
+import com.camoron.domain.portrait.PortraitMotionCheck
 import com.camoron.domain.model.WhiteBalance
 import com.camoron.feature.camera.CameraEvent
 import com.camoron.feature.camera.CameraUiState
@@ -136,6 +137,8 @@ class AutoTestRunner(
                         TestAction.PANORAMA -> sweepPanorama()
                         TestAction.OBJECT -> captureObject()
                         TestAction.MODE_WHEEL -> turnWheel()
+                        TestAction.PORTRAIT_LIVE -> watchPortrait()
+                        TestAction.PORTRAIT_MOTION -> portraitMotion()
                     }
                     status = outcome.first
                     message = outcome.second
@@ -301,6 +304,43 @@ class AutoTestRunner(
             CameraEvent.CaptureFailed -> Triple(StepStatus.FAIL, "The app said the panorama failed", null)
             null -> Triple(StepStatus.FAIL, "The sweep didn't finish in ${SAVE_TIMEOUT_MS / 1000}s", null)
             else -> Triple(StepStatus.FAIL, "Unexpected result: $event", null)
+        }
+    }
+
+    /**
+     * Portrait's live blur as the viewfinder runs it: how many frames a second it keeps up and how
+     * long finding the subject takes. On a tripod there may be nobody in view; that is reported,
+     * not failed.
+     */
+    private suspend fun watchPortrait(): Triple<StepStatus, String, String?> {
+        vm.resetPortraitStats()
+        delay(PORTRAIT_WATCH_MS)
+        val s = vm.portraitStats()
+        if (s.frames == 0) return Triple(StepStatus.FAIL, "The live blur didn't run", null)
+        val speed = "%.0f fps, %.0f ms a frame".format(java.util.Locale.US, s.fps, s.avgRenderMs)
+        val finding = "subject found in ${s.found} of ${s.finds} looks, %.0f ms each".format(java.util.Locale.US, s.avgFindMs)
+        return when {
+            s.found == 0 -> Triple(StepStatus.INFO, "Nobody in view, so nothing to keep sharp ($speed; ${s.finds} looks, %.0f ms each). Stand in front of the phone for a full check".format(java.util.Locale.US, s.avgFindMs), null)
+            s.fps < PORTRAIT_MIN_FPS -> Triple(StepStatus.FAIL, "Too slow to follow a moving subject: $speed; $finding", null)
+            s.fps < PORTRAIT_GOOD_FPS -> Triple(StepStatus.INFO, "Works but below ${PORTRAIT_GOOD_FPS.toInt()} fps: $speed; $finding", null)
+            else -> Triple(StepStatus.PASS, "Live blur at $speed; $finding", null)
+        }
+    }
+
+    /**
+     * Portrait's moving-subject check, run on this phone's processor: a made-up subject crosses
+     * the frame while its masks arrive late, as on a real phone. Fails if the blur would cut into
+     * the subject, as in Raja's sample from Dec 2026, or if following it is too slow.
+     */
+    private suspend fun portraitMotion(): Triple<StepStatus, String, String?> {
+        val r = withContext(kotlinx.coroutines.Dispatchers.Default) { PortraitMotionCheck.run() }
+        val summary = "%.1f%% of the subject blurred at worst (%.1f%% without following), %.0f%% of the background left sharp around it, %.1f ms a frame, %d of %d frames lost".format(
+            java.util.Locale.US, r.croppedTracked * 100, r.croppedStale * 100, r.sharpBackground * 100, r.trackMs, r.lostFrames, r.frames,
+        )
+        return when {
+            r.croppedTracked > PORTRAIT_MAX_CROPPED || r.lostFrames > 0 -> Triple(StepStatus.FAIL, "Cut into the moving subject: $summary", null)
+            r.trackMs > PORTRAIT_MAX_TRACK_MS -> Triple(StepStatus.FAIL, "Kept the subject sharp but too slowly: $summary", null)
+            else -> Triple(StepStatus.PASS, "Moving subject kept sharp: $summary", null)
         }
     }
 
@@ -542,6 +582,8 @@ class AutoTestRunner(
         TestAction.PANORAMA, TestAction.OBJECT -> PANORAMA_HOLD_MS + SAVE_TIMEOUT_MS + 2 * OPEN_TIMEOUT_MS
         TestAction.PHOTO -> photoTimeout(step) + SAVE_TIMEOUT_MS + 3 * OPEN_TIMEOUT_MS
         TestAction.MODE_WHEEL -> (CaptureMode.entries.size + 2) * (OPEN_TIMEOUT_MS + SETTING_TIMEOUT_MS)
+        TestAction.PORTRAIT_LIVE -> PORTRAIT_WATCH_MS + 2 * OPEN_TIMEOUT_MS
+        TestAction.PORTRAIT_MOTION -> PORTRAIT_MOTION_BUDGET_MS + 2 * OPEN_TIMEOUT_MS
     }
 
     private fun photoTimeout(step: TestStep): Long = when {
@@ -560,6 +602,13 @@ class AutoTestRunner(
         const val FRAME_MS = 16L
         const val THIRD_STOP = 0.34
         const val PANORAMA_HOLD_MS = 3_000L
+        const val PORTRAIT_WATCH_MS = 4_000L
+        const val PORTRAIT_MOTION_BUDGET_MS = 30_000L
+        /** Below this the blur visibly trails a moving subject. */
+        const val PORTRAIT_MIN_FPS = 12f
+        const val PORTRAIT_GOOD_FPS = 20f
+        const val PORTRAIT_MAX_CROPPED = 0.02f
+        const val PORTRAIT_MAX_TRACK_MS = 12f
         const val MAX_CYCLES = 5
         const val ESTIMATED_STEPS_PER_SIDE = 20
     }
