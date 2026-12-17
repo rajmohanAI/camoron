@@ -563,24 +563,14 @@ internal fun ModeCarousel(
     val entries = modeRowEntries(selected, available)
     val index = entries.indexOf(selected)
     if (moreOpen) {
-        MoreModesSheet(
+        MoreModeWheel(
             selected = selected,
-            onSelect = { mode ->
-                moreOpen = false
-                if (mode != selected) haptics.tick()
-                onSelect(mode)
-            },
+            onSelect = onSelect,
             onDismiss = { moreOpen = false },
             available = available,
             tools = listOf(
-                MoreTool(R.string.tool_qr, Icons.Filled.QrCodeScanner) {
-                    moreOpen = false
-                    scanQr()
-                },
-                MoreTool(R.string.tool_document, Icons.Filled.DocumentScanner) {
-                    moreOpen = false
-                    scanDocument()
-                },
+                MoreTool(R.string.tool_qr, Icons.Filled.QrCodeScanner) { scanQr() },
+                MoreTool(R.string.tool_document, Icons.Filled.DocumentScanner) { scanDocument() },
             ),
         )
     }

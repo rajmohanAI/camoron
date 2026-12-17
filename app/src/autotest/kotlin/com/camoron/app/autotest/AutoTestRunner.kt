@@ -9,10 +9,12 @@ import com.camoron.domain.model.ManualSettings
 import com.camoron.domain.model.PhotoAdjustments
 import com.camoron.domain.model.ProPreset
 import com.camoron.domain.model.VideoResolution
+import com.camoron.domain.model.WhiteBalance
 import com.camoron.feature.camera.CameraEvent
 import com.camoron.feature.camera.CameraUiState
 import com.camoron.feature.camera.CameraViewModel
 import com.camoron.feature.camera.CaptureMode
+import com.camoron.feature.camera.MoreWheel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -133,6 +135,7 @@ class AutoTestRunner(
                         TestAction.VIDEO -> recordVideo(step)
                         TestAction.PANORAMA -> sweepPanorama()
                         TestAction.OBJECT -> captureObject()
+                        TestAction.MODE_WHEEL -> turnWheel()
                     }
                     status = outcome.first
                     message = outcome.second
@@ -240,6 +243,42 @@ class AutoTestRunner(
         }
     }
 
+    /**
+     * Does what the More wheel does for each of its modes: turns the wheel until the mode is in the
+     * slot, checks the slot holds that mode and is on the visible half, then opens it and times
+     * how long the camera takes to be ready. Ends back on Photo.
+     */
+    private suspend fun turnWheel(): Triple<StepStatus, String, String?> {
+        val modes = MoreWheel.modes(state.availableModes)
+        val count = modes.size + MoreWheel.TOOL_COUNT
+        var rotation = 0f
+        val problems = mutableListOf<String>()
+        val timings = mutableListOf<Pair<String, Long>>()
+        for ((index, mode) in modes.withIndex()) {
+            val name = AutoTestPlan.modeName(mode)
+            rotation = MoreWheel.rotationToFocus(index, count, rotation)
+            val inSlot = modes.getOrNull(MoreWheel.focusedIndex(count, rotation))
+            if (inSlot != mode || !MoreWheel.isVisible(index, count, rotation)) {
+                problems += "$name didn't turn into the slot (found ${inSlot?.let(AutoTestPlan::modeName) ?: "a tool"})"
+                continue
+            }
+            val started = SystemClock.elapsedRealtime()
+            try {
+                enterMode(mode)
+                timings += name to SystemClock.elapsedRealtime() - started
+            } catch (e: StepFailure) {
+                problems += e.message.orEmpty()
+            }
+        }
+        enterMode(CaptureMode.PHOTO)
+        val opened = timings.joinToString { (name, ms) -> "$name ${ms} ms" }
+        return if (problems.isEmpty()) {
+            Triple(StepStatus.PASS, "Turned to and opened all ${modes.size} modes: $opened", null)
+        } else {
+            Triple(StepStatus.FAIL, problems.joinToString("; ") + if (opened.isEmpty()) "" else ". Opened: $opened", null)
+        }
+    }
+
     /** On a tripod the phone can't turn, so this checks the sweep starts and stops cleanly. */
     private suspend fun sweepPanorama(): Triple<StepStatus, String, String?> {
         vm.eventConsumed()
@@ -332,7 +371,57 @@ class AutoTestRunner(
             vm.setPortraitAperture(setup.fNumber)
             true
         }
+        is StepSetup.Dials -> setDials(setup)
+        is StepSetup.DialSweep -> sweepDials(setup)
     }
+
+    /**
+     * Sets the Pro dials as the screen's dials do, then checks the sensor really runs at them: the
+     * live ISO and shutter must come within a third of a stop. False when the camera ignores them.
+     */
+    private suspend fun setDials(dials: StepSetup.Dials): Boolean {
+        val wanted = ManualSettings(
+            iso = dials.iso,
+            exposureTimeNs = dials.shutterNs,
+            exposureCompensation = dials.evSteps,
+            whiteBalance = dials.kelvin?.let { WhiteBalance.Kelvin(it) } ?: WhiteBalance.Auto,
+        )
+        vm.updateSettings { wanted }
+        if (withTimeoutOrNull(SETTING_TIMEOUT_MS) { vm.uiState.first { it.settings == wanted } } == null) return false
+        if (dials.iso == null && dials.shutterNs == null) return true
+        return withTimeoutOrNull(SETTING_TIMEOUT_MS) {
+            vm.uiState.first { s ->
+                val live = (s.cameraState as? CameraState.Previewing)?.liveExposure ?: return@first false
+                (dials.iso == null || withinThirdStop(live.iso.toDouble(), dials.iso.toDouble())) &&
+                    (dials.shutterNs == null || withinThirdStop(live.exposureTimeNs.toDouble(), dials.shutterNs.toDouble()))
+            }
+        } != null
+    }
+
+    /**
+     * Turns the ISO then the shutter dial through every click at finger speed (one click a frame),
+     * as a fast drag or fling does, then settles on one click: the preview must stay up and the
+     * sensor must reach the settled values within the usual time, or the dials would feel laggy.
+     */
+    private suspend fun sweepDials(sweep: StepSetup.DialSweep): Boolean {
+        (sweep.isoStops + sweep.isoStops.reversed()).forEach { iso ->
+            vm.updateSettings { it.copy(iso = iso, exposureTimeNs = sweep.settleShutterNs) }
+            delay(FRAME_MS)
+        }
+        (sweep.shutterStops + sweep.shutterStops.reversed()).forEach { ns ->
+            vm.updateSettings { it.copy(iso = sweep.settleIso, exposureTimeNs = ns) }
+            delay(FRAME_MS)
+        }
+        if (!awaitPreview(OPEN_TIMEOUT_MS)) throw StepFailure("The preview stopped while the dials were turned: ${state.cameraState}")
+        val settled = SystemClock.elapsedRealtime()
+        val ok = setDials(StepSetup.Dials(iso = sweep.settleIso, shutterNs = sweep.settleShutterNs))
+        DiagnosticLog.info("autotest", "dial sweep settled in ${SystemClock.elapsedRealtime() - settled} ms")
+        if (!ok) throw StepFailure("After the sweep the camera didn't settle on ISO ${sweep.settleIso} in ${SETTING_TIMEOUT_MS / 1000}s")
+        return true
+    }
+
+    private fun withinThirdStop(actual: Double, wanted: Double): Boolean =
+        actual > 0 && wanted > 0 && kotlin.math.abs(kotlin.math.log2(actual / wanted)) <= THIRD_STOP
 
     private suspend fun undo(setup: StepSetup) {
         when (setup) {
@@ -348,6 +437,7 @@ class AutoTestRunner(
                 vm.updateSettings { ManualSettings.AUTO }
             }
             StepSetup.Raw -> vm.setRawEnabled(false)
+            is StepSetup.Dials, is StepSetup.DialSweep -> vm.updateSettings { ManualSettings.AUTO }
             is StepSetup.Aperture -> vm.setPortraitAperture(PhotoAdjustments.DEFAULT_APERTURE)
         }
         awaitPreview(OPEN_TIMEOUT_MS)
@@ -451,6 +541,7 @@ class AutoTestRunner(
         TestAction.VIDEO -> step.recordSeconds * 1000L + 2 * SAVE_TIMEOUT_MS + 2 * OPEN_TIMEOUT_MS
         TestAction.PANORAMA, TestAction.OBJECT -> PANORAMA_HOLD_MS + SAVE_TIMEOUT_MS + 2 * OPEN_TIMEOUT_MS
         TestAction.PHOTO -> photoTimeout(step) + SAVE_TIMEOUT_MS + 3 * OPEN_TIMEOUT_MS
+        TestAction.MODE_WHEEL -> (CaptureMode.entries.size + 2) * (OPEN_TIMEOUT_MS + SETTING_TIMEOUT_MS)
     }
 
     private fun photoTimeout(step: TestStep): Long = when {
@@ -466,6 +557,8 @@ class AutoTestRunner(
         const val SAVE_TIMEOUT_MS = 60_000L
         const val SETTLE_MS = 1_500L
         const val SHORT_MS = 400L
+        const val FRAME_MS = 16L
+        const val THIRD_STOP = 0.34
         const val PANORAMA_HOLD_MS = 3_000L
         const val MAX_CYCLES = 5
         const val ESTIMATED_STEPS_PER_SIDE = 20

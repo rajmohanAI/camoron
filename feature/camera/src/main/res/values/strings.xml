@@ -9,6 +9,8 @@
     <string name="mode_more">More</string>
     <string name="tool_qr">QR scanner</string>
     <string name="tool_document">Doc scanner</string>
+    <string name="cd_more_wheel">Mode wheel. Turn it to bring a mode to the right, then tap the middle to open it, or tap any mode.</string>
+    <string name="wheel_tap_to_open">Tap to open</string>
     <string name="scanner_unavailable">The scanner needs Google Play services, which didn\'t open it.</string>
     <string name="qr_result_title">Scanned code</string>
     <string name="qr_open">Open</string>
@@ -98,6 +100,7 @@
     <string name="control_wb">White balance</string>
     <string name="control_auto">Auto</string>
     <string name="unsupported_on_camera">Not supported on this camera</string>
+    <string name="pro_meter">Meter %1$s EV</string>
     <string name="ev_off_in_manual">Off while ISO or shutter is manual</string>
     <string name="wb_auto">Auto</string>
     <string name="wb_daylight">Daylight</string>
