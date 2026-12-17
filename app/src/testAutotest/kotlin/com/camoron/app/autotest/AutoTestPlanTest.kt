@@ -96,6 +96,16 @@ class AutoTestPlanTest {
     }
 
     @Test
+    fun `3D Scanner is tested once, on the back, only where it is offered`() {
+        val back = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.PHOTO), camera(LensFacing.BACK), emptyList(), scan3d = true)
+        assertThat(back.count { it.action == TestAction.MODEL_3D }).isEqualTo(1)
+        val hidden = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.PHOTO), camera(LensFacing.BACK), emptyList(), scan3d = false)
+        assertThat(hidden.none { it.action == TestAction.MODEL_3D }).isTrue()
+        val front = AutoTestPlan.stepsFor(LensFacing.FRONT, setOf(CaptureMode.PHOTO), camera(LensFacing.FRONT), emptyList(), scan3d = true)
+        assertThat(front.none { it.action == TestAction.MODEL_3D }).isTrue()
+    }
+
+    @Test
     fun `portrait checks its live blur on both cameras and a moving subject once`() {
         val back = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.PORTRAIT), camera(LensFacing.BACK), emptyList())
         val front = AutoTestPlan.stepsFor(LensFacing.FRONT, setOf(CaptureMode.PORTRAIT), camera(LensFacing.FRONT), emptyList())

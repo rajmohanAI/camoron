@@ -30,6 +30,9 @@ enum class TestAction {
     PORTRAIT_LIVE,
     /** Runs Portrait's moving-subject check (a simulated subject crossing the frame) on this phone. */
     PORTRAIT_MOTION,
+
+    /** 3D Scanner: takes [AutoTestPlan.MODEL_SHOTS] photos and builds a 3D model from them. */
+    MODEL_3D,
 }
 
 /** One thing set up before a step's capture, and undone after it. */
@@ -98,6 +101,9 @@ object AutoTestPlan {
     )
 
     const val VIDEO_SECONDS = 5
+
+    /** Photos the 3D Scanner step builds its model from. */
+    const val MODEL_SHOTS = 6
     const val TIMELAPSE_SECONDS = 10
 
     fun stepsFor(
@@ -105,6 +111,8 @@ object AutoTestPlan {
         available: Set<CaptureMode>,
         camera: CameraCapabilities?,
         zoomPresets: List<ZoomPreset>,
+        /** The 3D Scanner is offered on this phone (it is hidden where it isn't). */
+        scan3d: Boolean = false,
     ): List<TestStep> {
         val side = facing.name.lowercase()
         val back = facing == LensFacing.BACK
@@ -171,6 +179,16 @@ object AutoTestPlan {
                 CaptureMode.TIMELAPSE ->
                     add(mode, "", "$name, 5x, ${TIMELAPSE_SECONDS}s", TestAction.VIDEO, StepSetup.Timelapse(TimelapseSpeed.X5), TIMELAPSE_SECONDS)
                 else -> add(mode, "", name)
+            }
+            // The 3D Scanner builds from back-camera photos, so it is checked once, after Photo.
+            if (mode == CaptureMode.PHOTO && back && scan3d) {
+                steps += TestStep(
+                    id = "$side-3d-scanner",
+                    title = "3D Scanner, model from $MODEL_SHOTS photos (a tripod can't walk round, so this checks the build runs)",
+                    facing = facing,
+                    mode = CaptureMode.PHOTO,
+                    action = TestAction.MODEL_3D,
+                )
             }
         }
         return steps

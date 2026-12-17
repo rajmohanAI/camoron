@@ -153,4 +153,7 @@
     <string name="error_device">The camera stopped responding. Try reopening Camoron.</string>
     <string name="error_tap_to_retry">Tap to try again</string>
     <string name="error_no_camera">No usable camera was found.</string>
+    <string name="object_build_3d">Build 3D model</string>
+    <string name="object_build_3d_hint">Turn these photos into a 3D model you can spin, share and print.</string>
+    <string name="object_build_later">Later</string>
 </resources>

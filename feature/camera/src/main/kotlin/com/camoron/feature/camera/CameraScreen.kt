@@ -73,9 +73,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -125,6 +127,11 @@ import com.camoron.domain.model.PixelSize
 fun CameraScreen(
     onOpenSettings: () -> Unit,
     onOpenPhoto: (String) -> Unit = {},
+    /**
+     * Opens the 3D Scanner on an Object mode set just taken; null where the scanner is hidden,
+     * and then no offer to build a model is made.
+     */
+    onBuild3d: ((setId: String) -> Unit)? = null,
     viewModel: CameraViewModel = hiltViewModel(),
     /**
      * The tester build's self-running test, drawn over the camera and driving [viewModel] itself.
@@ -163,6 +170,23 @@ fun CameraScreen(
         SkyFeed(viewModel::skyOrientation, viewModel::skyLocation, viewModel::skyCompassUnreliable, viewModel::skyDeclination)
     }
 
+    // An Object mode set just saved, offered to the 3D Scanner.
+    var objectToBuild by remember { mutableStateOf<CameraEvent.ObjectCaptured?>(null) }
+    objectToBuild?.let { captured ->
+        AlertDialog(
+            onDismissRequest = { objectToBuild = null },
+            title = { Text(context.resources.getQuantityString(R.plurals.object_saved, captured.shots, captured.shots)) },
+            text = { Text(stringResource(R.string.object_build_3d_hint)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    objectToBuild = null
+                    onBuild3d?.invoke(captured.setId)
+                }) { Text(stringResource(R.string.object_build_3d)) }
+            },
+            dismissButton = { TextButton(onClick = { objectToBuild = null }) { Text(stringResource(R.string.object_build_later)) } },
+        )
+    }
+
     val failedText = stringResource(R.string.capture_failed)
     val recordingFailedText = stringResource(R.string.recording_failed)
     val panoramaShortText = stringResource(R.string.panorama_too_short)
@@ -174,11 +198,15 @@ fun CameraScreen(
             CameraEvent.CaptureFailed -> Toast.makeText(context, failedText, Toast.LENGTH_LONG).show()
             CameraEvent.RecordingFailed -> Toast.makeText(context, recordingFailedText, Toast.LENGTH_LONG).show()
             CameraEvent.PanoramaTooShort -> Toast.makeText(context, panoramaShortText, Toast.LENGTH_LONG).show()
-            is CameraEvent.ObjectCaptured -> Toast.makeText(
-                context,
-                context.resources.getQuantityString(R.plurals.object_saved, event.shots, event.shots),
-                Toast.LENGTH_LONG,
-            ).show()
+            is CameraEvent.ObjectCaptured -> if (onBuild3d != null && event.shots >= MIN_SHOTS_FOR_3D) {
+                objectToBuild = event
+            } else {
+                Toast.makeText(
+                    context,
+                    context.resources.getQuantityString(R.plurals.object_saved, event.shots, event.shots),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
             null -> return@LaunchedEffect
         }
         viewModel.eventConsumed()
@@ -1134,3 +1162,6 @@ private const val FRAME_MS = 280
 private val SHAPE_BLUR = 16.dp
 private const val BLINK_ALPHA = 0.6f
 private val MODE_ROW_HEIGHT = 36.dp
+
+/** Fewest Object mode photos worth offering to the 3D Scanner (ScanMath.MIN_SHOTS). */
+private const val MIN_SHOTS_FOR_3D = 4
