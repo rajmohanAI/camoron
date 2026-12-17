@@ -303,11 +303,12 @@ private fun WheelItem(entry: WheelEntry, focused: Boolean, current: Boolean, mod
         ) {
             Icon(entry.icon, contentDescription = null, tint = tint, modifier = Modifier.size(if (focused) 26.dp else 22.dp))
         }
+        // The hub names the entry in the slot, so its own label steps aside.
         Text(
             stringResource(entry.label),
-            color = if (focused || current) Glass.Accent else Color.White.copy(alpha = 0.85f),
+            color = if (current) Glass.Accent else Color.White.copy(alpha = 0.85f),
             fontSize = 11.sp,
-            fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
+            modifier = Modifier.graphicsLayer { alpha = if (focused) 0f else 1f },
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -328,9 +329,9 @@ private fun DrawScope.drawWheel(count: Int, step: Float, rotation: Float) {
     // Body: smoked glass, a little lighter towards the rim where light catches it.
     drawArc(
         brush = Brush.radialGradient(
-            0f to tint.copy(alpha = 0.78f),
-            HUB to tint.copy(alpha = 0.66f),
-            0.92f to tint.copy(alpha = 0.50f),
+            0f to tint.copy(alpha = 0.90f),
+            HUB to tint.copy(alpha = 0.84f),
+            0.92f to tint.copy(alpha = 0.74f),
             1f to Color.White.copy(alpha = 0.10f),
             center = centre,
             radius = r,
@@ -340,8 +341,8 @@ private fun DrawScope.drawWheel(count: Int, step: Float, rotation: Float) {
     // Gloss: a soft reflection across the upper half, as on a curved glass dome.
     drawArc(
         brush = Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.20f),
-            0.45f to Color.White.copy(alpha = 0.04f),
+            0f to Color.White.copy(alpha = 0.16f),
+            0.45f to Color.White.copy(alpha = 0.03f),
             0.5f to Color.Transparent,
             startY = 0f,
             endY = r * 2,
