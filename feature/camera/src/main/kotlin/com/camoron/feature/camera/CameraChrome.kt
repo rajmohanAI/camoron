@@ -651,6 +651,7 @@ internal fun modeLabel(mode: CaptureMode): Int = when (mode) {
     CaptureMode.GEOTAG -> R.string.mode_geotag
     CaptureMode.PRO -> R.string.mode_pro
     CaptureMode.PANORAMA -> R.string.mode_panorama
+    CaptureMode.OBJECT -> R.string.mode_object
     CaptureMode.SKY -> R.string.mode_sky
 }
 

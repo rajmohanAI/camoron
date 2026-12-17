@@ -13,7 +13,7 @@ import com.camoron.domain.model.ZoomPreset
 import com.camoron.feature.camera.CaptureMode
 
 /** What a test step does once its mode and settings are in place. */
-enum class TestAction { PHOTO, VIDEO, PANORAMA }
+enum class TestAction { PHOTO, VIDEO, PANORAMA, OBJECT }
 
 /** One thing set up before a step's capture, and undone after it. */
 sealed interface StepSetup {
@@ -62,6 +62,7 @@ object AutoTestPlan {
         CaptureMode.DUAL,
         CaptureMode.SKY,
         CaptureMode.PANORAMA,
+        CaptureMode.OBJECT,
         CaptureMode.VIDEO,
         CaptureMode.CINEMATIC,
         CaptureMode.SLOW_MOTION,
@@ -122,6 +123,7 @@ object AutoTestPlan {
                     if (camera?.supportsRaw == true) add(mode, "-raw", "$name with RAW (DNG)", setup = StepSetup.Raw)
                 }
                 CaptureMode.PANORAMA -> add(mode, "", "$name (start and stop; a tripod can't sweep)", TestAction.PANORAMA)
+                CaptureMode.OBJECT -> add(mode, "", "$name (start, first angle saved, stop; a tripod can't walk round)", TestAction.OBJECT)
                 CaptureMode.VIDEO -> {
                     add(mode, "", "$name, 1080p, ${VIDEO_SECONDS}s", TestAction.VIDEO, seconds = VIDEO_SECONDS)
                     if (camera?.videoResolutions?.contains(VideoResolution.UHD) == true) {
@@ -151,6 +153,7 @@ object AutoTestPlan {
         CaptureMode.GEOTAG -> "Geo Tag"
         CaptureMode.PRO -> "Pro"
         CaptureMode.PANORAMA -> "Panorama"
+        CaptureMode.OBJECT -> "AR Object"
         CaptureMode.SKY -> "Sky view"
     }
 

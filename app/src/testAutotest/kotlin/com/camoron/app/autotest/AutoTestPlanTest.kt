@@ -84,4 +84,11 @@ class AutoTestPlanTest {
         val steps = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.VIDEO, CaptureMode.TIMELAPSE), camera(LensFacing.BACK), emptyList())
         assertThat(steps.all { it.action == TestAction.VIDEO && it.recordSeconds > 0 }).isTrue()
     }
+
+    @Test
+    fun `ar object capture gets its own start-and-stop step`() {
+        val steps = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.OBJECT), camera(LensFacing.BACK), emptyList())
+        assertThat(steps.single().action).isEqualTo(TestAction.OBJECT)
+        assertThat(steps.single().id).isEqualTo("back-object")
+    }
 }

@@ -35,6 +35,8 @@ internal fun availableModes(profile: DeviceProfile, camera: CameraCapabilities?,
             CaptureMode.HIGHRES -> main.highResJpegSize != null
             CaptureMode.DUAL -> profile.supportsConcurrentFrontBack && bothSides
             CaptureMode.PANORAMA -> sensors.rotation
+            // Walking round an object is tracked by the phone turning, and is done with the back camera.
+            CaptureMode.OBJECT -> sensors.rotation && main.lensFacing == LensFacing.BACK
             CaptureMode.SKY -> sensors.compass
             else -> true
         }
