@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -39,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.camoron.core.designsystem.Spotlight
 
 /**
@@ -46,7 +48,12 @@ import com.camoron.core.designsystem.Spotlight
  * right tool.
  */
 @Composable
-fun AiToolsScreen(onOpenTool: (uri: String, tab: EditorTab) -> Unit, bottomPadding: Dp = 0.dp) {
+fun AiToolsScreen(
+    onOpenTool: (uri: String, tab: EditorTab) -> Unit,
+    bottomPadding: Dp = 0.dp,
+    onOpenScan3d: () -> Unit = {},
+    scan3d: Scan3dViewModel = hiltViewModel(),
+) {
     val context = LocalContext.current
     // Which tool the picked photo is for; null means Optimise, which runs outside the editor.
     var pending by rememberSaveable { mutableStateOf<EditorTab?>(null) }
@@ -78,6 +85,10 @@ fun AiToolsScreen(onOpenTool: (uri: String, tab: EditorTab) -> Unit, bottomPaddi
         ToolCard(Icons.Outlined.AutoAwesome, R.string.ai_optimise, R.string.ai_optimise_desc) {
             pending = null
             pick()
+        }
+        // Hidden on phones that can't build models (no Play services, or very little memory).
+        if (scan3d.supported) {
+            ToolCard(Icons.Outlined.ViewInAr, R.string.ai_scan3d, R.string.ai_scan3d_desc, onOpenScan3d)
         }
         Spacer(Modifier.height(bottomPadding))
     }

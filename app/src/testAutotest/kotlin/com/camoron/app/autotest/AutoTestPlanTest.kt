@@ -84,4 +84,14 @@ class AutoTestPlanTest {
         val steps = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.VIDEO, CaptureMode.TIMELAPSE), camera(LensFacing.BACK), emptyList())
         assertThat(steps.all { it.action == TestAction.VIDEO && it.recordSeconds > 0 }).isTrue()
     }
+
+    @Test
+    fun `3D Scanner is tested once, on the back, only where it is offered`() {
+        val back = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.PHOTO), camera(LensFacing.BACK), emptyList(), scan3d = true)
+        assertThat(back.count { it.action == TestAction.MODEL_3D }).isEqualTo(1)
+        val hidden = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.PHOTO), camera(LensFacing.BACK), emptyList(), scan3d = false)
+        assertThat(hidden.none { it.action == TestAction.MODEL_3D }).isTrue()
+        val front = AutoTestPlan.stepsFor(LensFacing.FRONT, setOf(CaptureMode.PHOTO), camera(LensFacing.FRONT), emptyList(), scan3d = true)
+        assertThat(front.none { it.action == TestAction.MODEL_3D }).isTrue()
+    }
 }

@@ -8,7 +8,12 @@ import com.camoron.domain.model.LensFacing
 import com.camoron.domain.model.ManualSettings
 import com.camoron.domain.model.PhotoAdjustments
 import com.camoron.domain.model.ProPreset
+import com.camoron.domain.model.ScanMath
+import com.camoron.domain.model.ScanSet
+import com.camoron.domain.model.ScanShot
 import com.camoron.domain.model.VideoResolution
+import com.camoron.domain.repository.ObjectScanner
+import com.camoron.domain.repository.ScanBuildException
 import com.camoron.feature.camera.CameraEvent
 import com.camoron.feature.camera.CameraUiState
 import com.camoron.feature.camera.CameraViewModel
@@ -41,6 +46,8 @@ class AutoTestRunner(
     private val vm: CameraViewModel,
     private val run: AutoTestRun,
     private val onProgress: (AutoTestProgress) -> Unit,
+    /** The 3D Scanner, checked on the back camera where the phone offers it. */
+    private val scanner: ObjectScanner? = null,
 ) {
     private val state: CameraUiState get() = vm.uiState.value
     private var done = 0
@@ -69,17 +76,19 @@ class AutoTestRunner(
             val camera = state.selectedCamera
             val available = state.availableModes
             val presets = state.zoomPresets.filter { it.cameraId.isNotEmpty() }
+            val scan3d = facing == LensFacing.BACK && scanner?.isSupported() == true
+            val scan3dName = listOf(SCAN3D_NAME).filter { facing == LensFacing.BACK }
             run.addSide(
                 SideSummary(
                     facing = facing.name,
                     cameraId = camera?.cameraId.orEmpty(),
-                    available = AutoTestPlan.ORDER.filter { it in available }.map(AutoTestPlan::modeName),
-                    hidden = CaptureMode.entries.filter { it !in available }.map(AutoTestPlan::modeName),
+                    available = AutoTestPlan.ORDER.filter { it in available }.map(AutoTestPlan::modeName) + scan3dName.filter { scan3d },
+                    hidden = CaptureMode.entries.filter { it !in available }.map(AutoTestPlan::modeName) + scan3dName.filter { !scan3d },
                     zoomButtons = presets.map { "${AutoTestPlan.zoomLabel(it.label)} (camera ${it.cameraId}, zoom ${it.zoomRatio})" },
                     capabilities = camera.toString(),
                 ),
             )
-            val steps = AutoTestPlan.stepsFor(facing, available, camera, presets)
+            val steps = AutoTestPlan.stepsFor(facing, available, camera, presets, scan3d)
             val remainingSides = sides.size - index - 1
             total = done + steps.size + remainingSides * ESTIMATED_STEPS_PER_SIDE
             for (step in steps) runStep(step)
@@ -132,6 +141,7 @@ class AutoTestRunner(
                         TestAction.PHOTO -> takePhoto(step)
                         TestAction.VIDEO -> recordVideo(step)
                         TestAction.PANORAMA -> sweepPanorama()
+                        TestAction.MODEL_3D -> buildModel(step)
                     }
                     status = outcome.first
                     message = outcome.second
@@ -236,6 +246,43 @@ class AutoTestRunner(
             CameraEvent.RecordingFailed -> Triple(StepStatus.FAIL, "The app said the recording failed", null)
             null -> Triple(StepStatus.FAIL, "The video wasn't saved in ${SAVE_TIMEOUT_MS / 1000}s", null)
             else -> Triple(StepStatus.FAIL, "Unexpected result: $event", null)
+        }
+    }
+
+    /**
+     * 3D Scanner: takes [AutoTestPlan.MODEL_SHOTS] photos and builds a model from them as if they
+     * were taken all round the object. On a tripod they all show one side, so this checks the
+     * object finder, carving and saving run on this phone, not the model's shape.
+     */
+    private suspend fun buildModel(step: TestStep): Triple<StepStatus, String, String?> {
+        val scanner = scanner ?: return Triple(StepStatus.SKIPPED, "No 3D Scanner in this build", null)
+        val uris = mutableListOf<String>()
+        repeat(AutoTestPlan.MODEL_SHOTS) { n ->
+            awaitPreview(OPEN_TIMEOUT_MS)
+            val (status, message, uri) = takePhoto(step)
+            if (status != StepStatus.PASS || uri == null) return Triple(StepStatus.FAIL, "Photo ${n + 1} for the model failed: $message", null)
+            uris += uri
+        }
+        val yaws = ScanMath.evenYaws(uris.size)
+        val set = ScanSet("autotest-${System.currentTimeMillis()}", uris.mapIndexed { i, uri -> ScanShot(uri, yaws[i]) })
+        val started = SystemClock.elapsedRealtime()
+        return try {
+            val model = withTimeout(MODEL_BUILD_TIMEOUT_MS) { scanner.build(set) }
+            val took = SystemClock.elapsedRealtime() - started
+            // The tester keeps only the outcome, not the model.
+            scanner.delete(model)
+            Triple(StepStatus.PASS, "Built a ${model.triangles}-triangle model from ${uris.size} photos in $took ms", uris.first())
+        } catch (e: ScanBuildException) {
+            val took = SystemClock.elapsedRealtime() - started
+            if (e.reason == ScanBuildException.Reason.NO_OBJECT_FOUND) {
+                Triple(
+                    StepStatus.INFO,
+                    "The build ran ($took ms) but found no single object in view: ${e.message}. Stand one object in front of the tripod to check a model is made",
+                    uris.first(),
+                )
+            } else {
+                Triple(StepStatus.FAIL, "The build failed after $took ms (${e.reason}): ${e.message}", uris.first())
+            }
         }
     }
 
@@ -415,6 +462,7 @@ class AutoTestRunner(
         TestAction.VIDEO -> step.recordSeconds * 1000L + 2 * SAVE_TIMEOUT_MS + 2 * OPEN_TIMEOUT_MS
         TestAction.PANORAMA -> PANORAMA_HOLD_MS + SAVE_TIMEOUT_MS + 2 * OPEN_TIMEOUT_MS
         TestAction.PHOTO -> photoTimeout(step) + SAVE_TIMEOUT_MS + 3 * OPEN_TIMEOUT_MS
+        TestAction.MODEL_3D -> AutoTestPlan.MODEL_SHOTS * (photoTimeout(step) + OPEN_TIMEOUT_MS) + MODEL_BUILD_TIMEOUT_MS + SAVE_TIMEOUT_MS
     }
 
     private fun photoTimeout(step: TestStep): Long = when {
@@ -433,5 +481,7 @@ class AutoTestRunner(
         const val PANORAMA_HOLD_MS = 3_000L
         const val MAX_CYCLES = 5
         const val ESTIMATED_STEPS_PER_SIDE = 20
+        const val MODEL_BUILD_TIMEOUT_MS = 180_000L
+        const val SCAN3D_NAME = "3D Scanner"
     }
 }

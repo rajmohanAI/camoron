@@ -1,5 +1,6 @@
 package com.camoron.data.processing
 
+import com.camoron.domain.repository.ObjectScanner
 import com.camoron.domain.repository.PhotoEditor
 import com.camoron.domain.repository.PhotoProcessor
 import com.camoron.domain.repository.SkyCatalogueSource
@@ -19,6 +20,9 @@ internal abstract class ProcessingModule {
     @Binds
     @Singleton
     abstract fun bindPhotoEditor(impl: BitmapPhotoEditor): PhotoEditor
+
+    @Binds
+    abstract fun bindObjectScanner(impl: AndroidObjectScanner): ObjectScanner
 
     @Binds
     abstract fun bindSkyCatalogueSource(impl: AssetSkyCatalogueSource): SkyCatalogueSource

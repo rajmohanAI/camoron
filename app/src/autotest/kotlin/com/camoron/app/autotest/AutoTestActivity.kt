@@ -57,7 +57,12 @@ import com.camoron.core.common.DiagnosticLog
 import com.camoron.core.designsystem.CamoronTheme
 import com.camoron.feature.camera.CameraScreen
 import com.camoron.feature.camera.CameraViewModel
+import com.camoron.domain.repository.ObjectScanner
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
 import dagger.hilt.android.AndroidEntryPoint
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -88,6 +93,13 @@ class AutoTestActivity : ComponentActivity() {
             }
         }
     }
+}
+
+/** What the tester takes from the app's own wiring, outside the camera screen. */
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface AutoTestEntryPoint {
+    fun objectScanner(): ObjectScanner
 }
 
 private sealed interface Phase {
@@ -215,7 +227,8 @@ private fun BoxScope.AutoTestOverlay(
         DiagnosticLog.info("AutoTest", "Test ${run.id} started")
         var early = false
         try {
-            AutoTestRunner(vm, run) { progress = it }.run()
+            val scanner = EntryPointAccessors.fromApplication(context.applicationContext, AutoTestEntryPoint::class.java).objectScanner()
+            AutoTestRunner(vm, run, onProgress = { progress = it }, scanner = scanner).run()
         } catch (e: CancellationException) {
             early = true
         } catch (e: Exception) {

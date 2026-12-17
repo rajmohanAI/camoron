@@ -50,6 +50,7 @@ import com.camoron.feature.editor.EditHomeScreen
 import com.camoron.feature.editor.EditorScreen
 import com.camoron.feature.editor.EditorTab
 import com.camoron.feature.editor.GalleryScreen
+import com.camoron.feature.editor.Scan3dScreen
 import com.camoron.feature.editor.ViewerScreen
 import com.camoron.feature.onboarding.OnboardingScreen
 import com.camoron.feature.settings.CameraInfoScreen
@@ -83,6 +84,10 @@ object EditHomeRoute
 
 @Serializable
 object AiToolsRoute
+
+/** The 3D Scanner; [setId] names an Object mode set to build straight away. */
+@Serializable
+data class Scan3dRoute(val setId: String? = null)
 
 /**
  * [editUri] is set when another app (a gallery, say) asked Camoron to edit one of its photos and
@@ -149,6 +154,13 @@ fun CamoronNavHost(startOnCamera: Boolean, editUri: String? = null) {
                 AiToolsScreen(
                     onOpenTool = { uri, tab -> navController.navigate(EditorRoute(uri, tab.name)) },
                     bottomPadding = underBar,
+                    onOpenScan3d = { navController.navigate(Scan3dRoute()) },
+                )
+            }
+            composable<Scan3dRoute> { entry ->
+                Scan3dScreen(
+                    onBack = { navController.popBackStack() },
+                    setId = entry.toRoute<Scan3dRoute>().setId,
                 )
             }
             composable<EditorRoute> { entry ->
