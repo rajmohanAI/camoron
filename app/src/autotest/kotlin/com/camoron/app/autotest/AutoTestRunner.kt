@@ -14,6 +14,7 @@ import com.camoron.feature.camera.CameraEvent
 import com.camoron.feature.camera.CameraUiState
 import com.camoron.feature.camera.CameraViewModel
 import com.camoron.feature.camera.CaptureMode
+import com.camoron.feature.camera.MoreWheel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -133,6 +134,7 @@ class AutoTestRunner(
                         TestAction.PHOTO -> takePhoto(step)
                         TestAction.VIDEO -> recordVideo(step)
                         TestAction.PANORAMA -> sweepPanorama()
+                        TestAction.MODE_WHEEL -> turnWheel()
                     }
                     status = outcome.first
                     message = outcome.second
@@ -237,6 +239,42 @@ class AutoTestRunner(
             CameraEvent.RecordingFailed -> Triple(StepStatus.FAIL, "The app said the recording failed", null)
             null -> Triple(StepStatus.FAIL, "The video wasn't saved in ${SAVE_TIMEOUT_MS / 1000}s", null)
             else -> Triple(StepStatus.FAIL, "Unexpected result: $event", null)
+        }
+    }
+
+    /**
+     * Does what the More wheel does for each of its modes: turns the wheel until the mode is in the
+     * slot, checks the slot holds that mode and is on the visible half, then opens it and times
+     * how long the camera takes to be ready. Ends back on Photo.
+     */
+    private suspend fun turnWheel(): Triple<StepStatus, String, String?> {
+        val modes = MoreWheel.modes(state.availableModes)
+        val count = modes.size + MoreWheel.TOOL_COUNT
+        var rotation = 0f
+        val problems = mutableListOf<String>()
+        val timings = mutableListOf<Pair<String, Long>>()
+        for ((index, mode) in modes.withIndex()) {
+            val name = AutoTestPlan.modeName(mode)
+            rotation = MoreWheel.rotationToFocus(index, count, rotation)
+            val inSlot = modes.getOrNull(MoreWheel.focusedIndex(count, rotation))
+            if (inSlot != mode || !MoreWheel.isVisible(index, count, rotation)) {
+                problems += "$name didn't turn into the slot (found ${inSlot?.let(AutoTestPlan::modeName) ?: "a tool"})"
+                continue
+            }
+            val started = SystemClock.elapsedRealtime()
+            try {
+                enterMode(mode)
+                timings += name to SystemClock.elapsedRealtime() - started
+            } catch (e: StepFailure) {
+                problems += e.message.orEmpty()
+            }
+        }
+        enterMode(CaptureMode.PHOTO)
+        val opened = timings.joinToString { (name, ms) -> "$name ${ms} ms" }
+        return if (problems.isEmpty()) {
+            Triple(StepStatus.PASS, "Turned to and opened all ${modes.size} modes: $opened", null)
+        } else {
+            Triple(StepStatus.FAIL, problems.joinToString("; ") + if (opened.isEmpty()) "" else ". Opened: $opened", null)
         }
     }
 
@@ -467,6 +505,7 @@ class AutoTestRunner(
         TestAction.VIDEO -> step.recordSeconds * 1000L + 2 * SAVE_TIMEOUT_MS + 2 * OPEN_TIMEOUT_MS
         TestAction.PANORAMA -> PANORAMA_HOLD_MS + SAVE_TIMEOUT_MS + 2 * OPEN_TIMEOUT_MS
         TestAction.PHOTO -> photoTimeout(step) + SAVE_TIMEOUT_MS + 3 * OPEN_TIMEOUT_MS
+        TestAction.MODE_WHEEL -> (CaptureMode.entries.size + 2) * (OPEN_TIMEOUT_MS + SETTING_TIMEOUT_MS)
     }
 
     private fun photoTimeout(step: TestStep): Long = when {
