@@ -149,9 +149,9 @@
     <string name="scan3d_stage_colour">Painting on its colours…</string>
     <string name="scan3d_stage_saving">Saving…</string>
     <string name="scan3d_cancel">Cancel</string>
-    <string name="scan3d_failed">Couldn't build a model</string>
+    <string name="scan3d_failed">Couldn\'t build a model</string>
     <string name="scan3d_too_few">A model needs at least %1$d photos taken from different sides of the object.</string>
-    <string name="scan3d_no_object">The object couldn't be picked out in enough photos. Try again with the object alone on a plain surface, all of it in view in every photo.</string>
+    <string name="scan3d_no_object">The object couldn\'t be picked out in enough photos. Try again with the object alone on a plain surface, all of it in view in every photo.</string>
     <string name="scan3d_error">Something went wrong while building. The object finder comes from Google Play services and may still be downloading; try again in a minute.</string>
     <string name="scan3d_drag_hint">Drag to turn, pinch to zoom</string>
     <string name="scan3d_share_glb">Share .glb</string>
