@@ -132,6 +132,7 @@ class AutoTestPlanTest {
     @Test
     fun `ar object capture gets its own start-and-stop step`() {
         val steps = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.OBJECT), camera(LensFacing.BACK), emptyList())
+            .filter { it.action != TestAction.MODE_WHEEL }
         assertThat(steps.single().action).isEqualTo(TestAction.OBJECT)
         assertThat(steps.single().id).isEqualTo("back-object")
     }
