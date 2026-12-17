@@ -68,13 +68,14 @@ class AndroidObjectScanner @Inject constructor(
         }
     }
 
+    // Android 9 and older find the album by file path (MediaColumns.DATA), deprecated since 10.
+    @Suppress("DEPRECATION")
     override suspend fun sets(): List<ScanSet> = withContext(io) {
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         } else {
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         }
-        @Suppress("DEPRECATION")
         val (selection, arg) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?" to "$ALBUM/%"
         } else {

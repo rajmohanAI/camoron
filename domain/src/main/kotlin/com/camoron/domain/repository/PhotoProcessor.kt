@@ -42,10 +42,18 @@ interface PhotoProcessor {
     ): CapturedImage?
 
     /**
-     * Portrait's live look: [pixels] ([width]×[height] ARGB, upright, as on screen) come back as an
-     * overlay of the blurred background with the subject left transparent, blurred by [strength]
-     * (as for the photo: 1 is about f/1.8). [focus] is where the user tapped, to keep the subject
-     * there sharp. Null when there is nothing to keep sharp.
+     * Portrait's live look, slow half: the subject of [pixels] ([width]×[height] ARGB, upright, as
+     * on screen) as a mask of the same size (1 keep sharp, 0 blur). [focus] is where the user
+     * tapped, to keep the subject there sharp. Null when there is nothing to keep sharp. Takes the
+     * models a moment, so the mask is a few frames old when it arrives; see
+     * [com.camoron.domain.portrait.PortraitTracker].
      */
-    suspend fun portraitPreview(pixels: IntArray, width: Int, height: Int, strength: Float, focus: ImagePoint? = null): IntArray? = null
+    suspend fun portraitSubject(pixels: IntArray, width: Int, height: Int, focus: ImagePoint? = null): FloatArray? = null
+
+    /**
+     * Portrait's live look, fast half, run on every frame: [pixels] come back as an overlay of the
+     * blurred background with the subject ([mask], 1 sharp) left transparent, blurred by
+     * [strength] (as for the photo: 1 is about f/1.8).
+     */
+    suspend fun portraitOverlay(pixels: IntArray, width: Int, height: Int, mask: FloatArray, strength: Float): IntArray? = null
 }

@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
@@ -51,6 +52,7 @@ import com.camoron.feature.editor.EditorScreen
 import com.camoron.feature.editor.EditorTab
 import com.camoron.feature.editor.GalleryScreen
 import com.camoron.feature.editor.Scan3dScreen
+import com.camoron.feature.editor.Scan3dViewModel
 import com.camoron.feature.editor.ViewerScreen
 import com.camoron.feature.onboarding.OnboardingScreen
 import com.camoron.feature.settings.CameraInfoScreen
@@ -135,6 +137,12 @@ fun CamoronNavHost(startOnCamera: Boolean, editUri: String? = null) {
                 CameraScreen(
                     onOpenSettings = { navController.navigateToTab(TopLevelDestination.PROFILE) },
                     onOpenPhoto = { navController.navigate(ViewerRoute(it)) },
+                    // Only where the 3D Scanner is offered (UX rule: hide what the phone can't do).
+                    onBuild3d = if (hiltViewModel<Scan3dViewModel>().supported) {
+                        { setId -> navController.navigate(Scan3dRoute(setId)) }
+                    } else {
+                        null
+                    },
                 )
             }
             composable<ViewerRoute> { entry ->

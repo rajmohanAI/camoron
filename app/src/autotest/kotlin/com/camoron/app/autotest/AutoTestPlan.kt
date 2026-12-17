@@ -24,7 +24,12 @@ enum class TestAction {
     PHOTO,
     VIDEO,
     PANORAMA,
+    OBJECT,
     MODE_WHEEL,
+    /** Watches Portrait's live blur for a few seconds and reports its speed and whether it found a subject. */
+    PORTRAIT_LIVE,
+    /** Runs Portrait's moving-subject check (a simulated subject crossing the frame) on this phone. */
+    PORTRAIT_MOTION,
 
     /** 3D Scanner: takes [AutoTestPlan.MODEL_SHOTS] photos and builds a 3D model from them. */
     MODEL_3D,
@@ -88,6 +93,7 @@ object AutoTestPlan {
         CaptureMode.DUAL,
         CaptureMode.SKY,
         CaptureMode.PANORAMA,
+        CaptureMode.OBJECT,
         CaptureMode.VIDEO,
         CaptureMode.CINEMATIC,
         CaptureMode.SLOW_MOTION,
@@ -146,6 +152,9 @@ object AutoTestPlan {
                 CaptureMode.PORTRAIT -> {
                     add(mode, "", "$name (f/1.8)")
                     add(mode, "-f1", "$name, strongest blur (f/1.0)", setup = StepSetup.Aperture(1.0f))
+                    add(mode, "-live", "$name live blur speed", TestAction.PORTRAIT_LIVE)
+                    // The same on either camera: once is enough.
+                    if (back) add(mode, "-motion", "$name blur on a moving subject (simulated)", TestAction.PORTRAIT_MOTION)
                 }
                 CaptureMode.PRO -> {
                     add(mode, "", "$name, Auto")
@@ -158,6 +167,7 @@ object AutoTestPlan {
                     if (camera != null) proDialSteps(camera).forEach { (suffix, title, setup) -> add(mode, suffix, "$name, $title", setup = setup) }
                 }
                 CaptureMode.PANORAMA -> add(mode, "", "$name (start and stop; a tripod can't sweep)", TestAction.PANORAMA)
+                CaptureMode.OBJECT -> add(mode, "", "$name (start, first angle saved, stop; a tripod can't walk round)", TestAction.OBJECT)
                 CaptureMode.VIDEO -> {
                     add(mode, "", "$name, 1080p, ${VIDEO_SECONDS}s", TestAction.VIDEO, seconds = VIDEO_SECONDS)
                     if (camera?.videoResolutions?.contains(VideoResolution.UHD) == true) {
@@ -255,6 +265,7 @@ object AutoTestPlan {
         CaptureMode.GEOTAG -> "Geo Tag"
         CaptureMode.PRO -> "Pro"
         CaptureMode.PANORAMA -> "Panorama"
+        CaptureMode.OBJECT -> "AR Object"
         CaptureMode.SKY -> "Sky view"
     }
 

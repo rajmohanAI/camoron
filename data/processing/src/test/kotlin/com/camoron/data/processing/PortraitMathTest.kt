@@ -117,4 +117,14 @@ class PortraitMathTest {
         assertThat(PortraitMath.focusInCrop(0.95f, 0.5f, 3f / 4, 9f / 16)).isNull()
         assertThat(PortraitMath.focusInCrop(0.2f, 0.7f, 3f / 4, null)).isEqualTo(com.camoron.domain.model.ImagePoint(0.2f, 0.7f))
     }
+
+    @Test
+    fun `the quick sRGB lookup stays within a step of the exact one`() {
+        for (i in 0..1000) {
+            val v = i / 1000f
+            assertThat(kotlin.math.abs(PortraitMath.toSrgbFast(v) - PortraitMath.toSrgb(v))).isAtMost(1)
+        }
+        assertThat(PortraitMath.toSrgbFast(-1f)).isEqualTo(0)
+        assertThat(PortraitMath.toSrgbFast(2f)).isEqualTo(255)
+    }
 }

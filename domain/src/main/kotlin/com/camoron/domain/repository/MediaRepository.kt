@@ -8,6 +8,13 @@ interface MediaRepository {
     suspend fun save(image: CapturedImage): String
 
     /**
+     * Saves the image as [name] (without extension) in its own [album] folder beside the camera's,
+     * e.g. one AR object capture's set of photos, with [comment] in its EXIF UserComment; returns its
+     * content URI as a string.
+     */
+    suspend fun saveToAlbum(image: CapturedImage, album: String, name: String, comment: String? = null): String = save(image)
+
+    /**
      * Creates a gallery entry for a video about to be recorded. It stays hidden from gallery apps
      * until [PendingVideo.finish] publishes it.
      */

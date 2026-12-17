@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.PhotoSizeSelectLarge
 import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.SlowMotionVideo
 import androidx.compose.material.icons.filled.Timelapse
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.ui.graphics.vector.ImageVector
 
 /** The modes always on the mode row; everything else lives under More. */
@@ -22,6 +23,7 @@ internal val MORE_MODES = listOf(
     CaptureMode.DUAL,
     CaptureMode.GEOTAG,
     CaptureMode.PANORAMA,
+    CaptureMode.OBJECT,
     CaptureMode.SKY,
     CaptureMode.SLOW_MOTION,
     CaptureMode.TIMELAPSE,
@@ -47,6 +49,7 @@ internal fun modeIcon(mode: CaptureMode): ImageVector = when (mode) {
     CaptureMode.DUAL -> Icons.Filled.PictureInPicture
     CaptureMode.GEOTAG -> Icons.Filled.LocationOn
     CaptureMode.PANORAMA -> Icons.Filled.Panorama
+    CaptureMode.OBJECT -> Icons.Filled.ViewInAr
     CaptureMode.SKY -> Icons.Filled.NightsStay
     CaptureMode.SLOW_MOTION -> Icons.Filled.SlowMotionVideo
     CaptureMode.TIMELAPSE -> Icons.Filled.Timelapse
