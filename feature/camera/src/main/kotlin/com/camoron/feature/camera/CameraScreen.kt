@@ -151,7 +151,7 @@ fun CameraScreen(
     HideStatusBar()
     ShutterSounds(viewModel)
     ScreenFlashBrightness(state.screenFlash)
-    KeepScreenOn(state.recording || state.panoramaSweeping)
+    KeepScreenOn(state.recording || state.sweeping)
     RequestMicrophone(state.mode.video?.recordsSound == true)
     RequestLocationForSky(state.mode == CaptureMode.SKY, viewModel::onLocationAllowed)
     RequestLocationForSky(state.mode == CaptureMode.GEOTAG, viewModel::onLocationAllowed)
@@ -168,12 +168,17 @@ fun CameraScreen(
     val panoramaShortText = stringResource(R.string.panorama_too_short)
     LaunchedEffect(state.event) {
         if (autoTest != null) return@LaunchedEffect
-        when (state.event) {
+        when (val event = state.event) {
             // Like the phone's own camera, a saved photo just shows up in the thumbnail.
             is CameraEvent.Saved -> Unit
             CameraEvent.CaptureFailed -> Toast.makeText(context, failedText, Toast.LENGTH_LONG).show()
             CameraEvent.RecordingFailed -> Toast.makeText(context, recordingFailedText, Toast.LENGTH_LONG).show()
             CameraEvent.PanoramaTooShort -> Toast.makeText(context, panoramaShortText, Toast.LENGTH_LONG).show()
+            is CameraEvent.ObjectCaptured -> Toast.makeText(
+                context,
+                context.resources.getQuantityString(R.plurals.object_saved, event.shots, event.shots),
+                Toast.LENGTH_LONG,
+            ).show()
             null -> return@LaunchedEffect
         }
         viewModel.eventConsumed()
@@ -400,7 +405,7 @@ private fun PreviewArea(
                     .pointerInput(Unit) {
                         detectTransformGestures { _, _, zoom, _ -> if (zoom != 1f) onPinch(zoom) }
                     }
-                    .modeSwipe(enabled = !state.recording && !state.panoramaSweeping) { step -> swipeMode(step) },
+                    .modeSwipe(enabled = !state.recording && !state.sweeping) { step -> swipeMode(step) },
             ) {
                 // Video frames arrive already enhanced by the camera's renderer.
                 CameraPreview(
@@ -462,6 +467,7 @@ private fun PreviewArea(
         }
         if (state.mode == CaptureMode.PANORAMA) PanoramaHint(state.panoramaFrames, state.panoramaVertical)
         state.panoramaGuide?.let { PanoramaGuideOverlay(it) }
+        if (state.mode == CaptureMode.OBJECT) ObjectCaptureOverlay(state.objectGuide)
     }
 }
 
@@ -789,7 +795,8 @@ private fun BottomBar(
                 ShutterButton(
                     busy = state.isCapturing,
                     counting = state.countdown != null,
-                    sweeping = state.panoramaSweeping,
+                    sweeping = state.sweeping,
+                    finishDescription = if (state.objectCapturing) R.string.cd_finish_object else R.string.cd_finish_panorama,
                     enabled = state.cameraState is CameraState.Previewing,
                     onClick = onCapture,
                 )
@@ -829,11 +836,18 @@ private fun BottomBar(
  * being taken a warm arc runs around the ring; during a timer the disc turns red to cancel.
  */
 @Composable
-private fun ShutterButton(busy: Boolean, counting: Boolean, sweeping: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun ShutterButton(
+    busy: Boolean,
+    counting: Boolean,
+    sweeping: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    finishDescription: Int = R.string.cd_finish_panorama,
+) {
     val description = stringResource(
         when {
             counting -> R.string.cd_cancel_timer
-            sweeping -> R.string.cd_finish_panorama
+            sweeping -> finishDescription
             else -> R.string.cd_shutter
         },
     )

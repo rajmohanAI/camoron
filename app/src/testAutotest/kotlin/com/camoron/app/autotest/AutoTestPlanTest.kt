@@ -103,4 +103,36 @@ class AutoTestPlanTest {
         assertThat(front.map { it.action }).contains(TestAction.PORTRAIT_LIVE)
         assertThat(front.map { it.action }).doesNotContain(TestAction.PORTRAIT_MOTION)
     }
+
+    @Test
+    fun `pro dials are each tested at a real click, only where the camera has them`() {
+        val manual = camera(LensFacing.BACK).copy(
+            isoRange = 50..3200,
+            exposureTimeRangeNs = 100_000L..500_000_000L,
+            exposureCompensationRange = -6..6,
+            exposureCompensationStep = 1f / 3,
+            supportsManualWhiteBalance = true,
+        )
+        val steps = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.PRO), manual, emptyList())
+        val dials = steps.mapNotNull { it.setup as? StepSetup.Dials }
+        assertThat(dials).contains(StepSetup.Dials(iso = 400))
+        assertThat(dials).contains(StepSetup.Dials(shutterNs = 8_000_000L))
+        assertThat(dials).contains(StepSetup.Dials(evSteps = 3))
+        assertThat(dials).contains(StepSetup.Dials(evSteps = -3))
+        assertThat(dials).contains(StepSetup.Dials(kelvin = 3200))
+        val sweep = steps.mapNotNull { it.setup as? StepSetup.DialSweep }.single()
+        assertThat(sweep.isoStops.first()).isEqualTo(50)
+        assertThat(sweep.isoStops.last()).isEqualTo(3200)
+        assertThat(sweep.shutterStops.max()).isAtMost(33_333_333L)
+
+        val plain = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.PRO), camera(LensFacing.BACK), emptyList())
+        assertThat(plain.none { it.setup is StepSetup.Dials || it.setup is StepSetup.DialSweep }).isTrue()
+    }
+
+    @Test
+    fun `ar object capture gets its own start-and-stop step`() {
+        val steps = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.OBJECT), camera(LensFacing.BACK), emptyList())
+        assertThat(steps.single().action).isEqualTo(TestAction.OBJECT)
+        assertThat(steps.single().id).isEqualTo("back-object")
+    }
 }
