@@ -1,0 +1,10 @@
+{
+  "uniqueId": "camoron.notices:d3-celestial",
+  "artifactVersion": "",
+  "name": "d3-celestial star data",
+  "description": "Star positions, constellation lines and names shown in Sky View, by Olaf Frohn.",
+  "website": "https://github.com/ofrohn/d3-celestial",
+  "licenses": [
+    "BSD-3-Clause-d3-celestial"
+  ]
+}
