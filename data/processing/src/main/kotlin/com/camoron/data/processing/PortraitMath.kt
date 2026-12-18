@@ -284,8 +284,13 @@ internal object PortraitMath {
 
     fun toSrgb(v: Float): Int = (v.coerceIn(0f, 1f).pow(1f / GAMMA) * 255f + 0.5f).toInt()
 
+    /** [toSrgb] by table lookup, close enough for the live viewfinder and far quicker per frame. */
+    fun toSrgbFast(v: Float): Int = SRGB_TABLE[(v.coerceIn(0f, 1f) * (SRGB_STEPS - 1) + 0.5f).toInt()]
+
     private const val GAMMA = 2.2f
     private val LINEAR_TABLE = FloatArray(256) { (it / 255f).pow(GAMMA) }
+    private const val SRGB_STEPS = 16384
+    private val SRGB_TABLE = IntArray(SRGB_STEPS) { toSrgb(it / (SRGB_STEPS - 1f)) }
 
     /** Guided filter window, as a fraction of the long side of the working image. */
     private const val GUIDE_RADIUS = 0.008f

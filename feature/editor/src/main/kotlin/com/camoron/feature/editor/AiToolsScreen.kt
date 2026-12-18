@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -74,6 +75,8 @@ fun AiToolsScreen(
     onOpenTool: (uri: String, tab: EditorTab) -> Unit,
     bottomPadding: Dp = 0.dp,
     viewModel: AiToolsViewModel = hiltViewModel(),
+    onOpenScan3d: () -> Unit = {},
+    scan3d: Scan3dViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val entitlement by viewModel.entitlement.collectAsStateWithLifecycle()
@@ -111,6 +114,12 @@ fun AiToolsScreen(
         ToolCard(Icons.Outlined.AutoAwesome, R.string.ai_optimise, R.string.ai_optimise_desc, locked(Feature.AI_UPSCALING)) {
             pending = null
             if (locked(Feature.AI_UPSCALING)) plusPrompt = true else pick()
+        }
+        // Hidden on phones that can't build models (no Play services, or very little memory).
+        if (scan3d.supported) {
+            ToolCard(Icons.Outlined.ViewInAr, R.string.ai_scan3d, R.string.ai_scan3d_desc, locked(Feature.SCAN_3D)) {
+                if (locked(Feature.SCAN_3D)) plusPrompt = true else onOpenScan3d()
+            }
         }
         Spacer(Modifier.height(bottomPadding))
     }

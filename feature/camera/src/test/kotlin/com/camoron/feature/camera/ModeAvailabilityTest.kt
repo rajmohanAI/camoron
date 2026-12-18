@@ -57,6 +57,15 @@ class ModeAvailabilityTest {
     }
 
     @Test
+    fun `object capture needs a rotation sensor and the back camera`() {
+        val profile = DeviceProfile(listOf(back, front), supportsConcurrentFrontBack = true)
+        assertThat(availableModes(profile, back, allSensors)).contains(CaptureMode.OBJECT)
+        assertThat(availableModes(profile, front, allSensors)).doesNotContain(CaptureMode.OBJECT)
+        assertThat(availableModes(profile, back, MotionSensors(rotation = false, compass = false)))
+            .doesNotContain(CaptureMode.OBJECT)
+    }
+
+    @Test
     fun `lenses on one side share the main camera's modes`() {
         val wide = camera("2", LensFacing.BACK).copy(sensorSize = PixelSize(2000, 1500), supportsRaw = false)
         val profile = DeviceProfile(listOf(back, wide, front))

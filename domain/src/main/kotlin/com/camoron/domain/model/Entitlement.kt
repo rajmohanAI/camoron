@@ -46,6 +46,10 @@ enum class Feature {
     GEO_TAG_MODE,
     PANORAMA,
     SKY_VIEW,
+    /** Object mode: a guided ring of photos around an object, for a 3D model. */
+    OBJECT_CAPTURE,
+    /** Building a 3D model from an Object set. */
+    SCAN_3D,
     /** The editor's Looks, Adjust and Crop. */
     PHOTO_EDITING,
     MAGIC_ERASER,
