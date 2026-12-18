@@ -8,11 +8,19 @@ import com.camoron.domain.model.LensFacing
 import com.camoron.domain.model.ManualSettings
 import com.camoron.domain.model.PhotoAdjustments
 import com.camoron.domain.model.ProPreset
+import com.camoron.domain.model.ScanMath
+import com.camoron.domain.model.ScanSet
+import com.camoron.domain.model.ScanShot
 import com.camoron.domain.model.VideoResolution
+import com.camoron.domain.portrait.PortraitMotionCheck
+import com.camoron.domain.model.WhiteBalance
+import com.camoron.domain.repository.ObjectScanner
+import com.camoron.domain.repository.ScanBuildException
 import com.camoron.feature.camera.CameraEvent
 import com.camoron.feature.camera.CameraUiState
 import com.camoron.feature.camera.CameraViewModel
 import com.camoron.feature.camera.CaptureMode
+import com.camoron.feature.camera.MoreWheel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -41,6 +49,8 @@ class AutoTestRunner(
     private val vm: CameraViewModel,
     private val run: AutoTestRun,
     private val onProgress: (AutoTestProgress) -> Unit,
+    /** The 3D Scanner, checked on the back camera where the phone offers it. */
+    private val scanner: ObjectScanner? = null,
 ) {
     private val state: CameraUiState get() = vm.uiState.value
     private var done = 0
@@ -69,17 +79,19 @@ class AutoTestRunner(
             val camera = state.selectedCamera
             val available = state.availableModes
             val presets = state.zoomPresets.filter { it.cameraId.isNotEmpty() }
+            val scan3d = facing == LensFacing.BACK && scanner?.isSupported() == true
+            val scan3dName = listOf(SCAN3D_NAME).filter { facing == LensFacing.BACK }
             run.addSide(
                 SideSummary(
                     facing = facing.name,
                     cameraId = camera?.cameraId.orEmpty(),
-                    available = AutoTestPlan.ORDER.filter { it in available }.map(AutoTestPlan::modeName),
-                    hidden = CaptureMode.entries.filter { it !in available }.map(AutoTestPlan::modeName),
+                    available = AutoTestPlan.ORDER.filter { it in available }.map(AutoTestPlan::modeName) + scan3dName.filter { scan3d },
+                    hidden = CaptureMode.entries.filter { it !in available }.map(AutoTestPlan::modeName) + scan3dName.filter { !scan3d },
                     zoomButtons = presets.map { "${AutoTestPlan.zoomLabel(it.label)} (camera ${it.cameraId}, zoom ${it.zoomRatio})" },
                     capabilities = camera.toString(),
                 ),
             )
-            val steps = AutoTestPlan.stepsFor(facing, available, camera, presets)
+            val steps = AutoTestPlan.stepsFor(facing, available, camera, presets, scan3d)
             val remainingSides = sides.size - index - 1
             total = done + steps.size + remainingSides * ESTIMATED_STEPS_PER_SIDE
             for (step in steps) runStep(step)
@@ -132,6 +144,11 @@ class AutoTestRunner(
                         TestAction.PHOTO -> takePhoto(step)
                         TestAction.VIDEO -> recordVideo(step)
                         TestAction.PANORAMA -> sweepPanorama()
+                        TestAction.OBJECT -> captureObject()
+                        TestAction.MODEL_3D -> buildModel(step)
+                        TestAction.MODE_WHEEL -> turnWheel()
+                        TestAction.PORTRAIT_LIVE -> watchPortrait()
+                        TestAction.PORTRAIT_MOTION -> portraitMotion()
                     }
                     status = outcome.first
                     message = outcome.second
@@ -239,6 +256,79 @@ class AutoTestRunner(
         }
     }
 
+    /**
+     * 3D Scanner: takes [AutoTestPlan.MODEL_SHOTS] photos and builds a model from them as if they
+     * were taken all round the object. On a tripod they all show one side, so this checks the
+     * object finder, carving and saving run on this phone, not the model's shape.
+     */
+    private suspend fun buildModel(step: TestStep): Triple<StepStatus, String, String?> {
+        val scanner = scanner ?: return Triple(StepStatus.SKIPPED, "No 3D Scanner in this build", null)
+        val uris = mutableListOf<String>()
+        repeat(AutoTestPlan.MODEL_SHOTS) { n ->
+            awaitPreview(OPEN_TIMEOUT_MS)
+            val (status, message, uri) = takePhoto(step)
+            if (status != StepStatus.PASS || uri == null) return Triple(StepStatus.FAIL, "Photo ${n + 1} for the model failed: $message", null)
+            uris += uri
+        }
+        val yaws = ScanMath.evenYaws(uris.size)
+        val set = ScanSet("autotest-${System.currentTimeMillis()}", uris.mapIndexed { i, uri -> ScanShot(uri, yaws[i]) })
+        val started = SystemClock.elapsedRealtime()
+        return try {
+            val model = withTimeout(MODEL_BUILD_TIMEOUT_MS) { scanner.build(set) }
+            val took = SystemClock.elapsedRealtime() - started
+            // The tester keeps only the outcome, not the model.
+            scanner.delete(model)
+            Triple(StepStatus.PASS, "Built a ${model.triangles}-triangle model from ${uris.size} photos in $took ms", uris.first())
+        } catch (e: ScanBuildException) {
+            val took = SystemClock.elapsedRealtime() - started
+            if (e.reason == ScanBuildException.Reason.NO_OBJECT_FOUND) {
+                Triple(
+                    StepStatus.INFO,
+                    "The build ran ($took ms) but found no single object in view: ${e.message}. Stand one object in front of the tripod to check a model is made",
+                    uris.first(),
+                )
+            } else {
+                Triple(StepStatus.FAIL, "The build failed after $took ms (${e.reason}): ${e.message}", uris.first())
+            }
+        }
+    }
+
+    /**
+     * Does what the More wheel does for each of its modes: turns the wheel until the mode is in the
+     * slot, checks the slot holds that mode and is on the visible half, then opens it and times
+     * how long the camera takes to be ready. Ends back on Photo.
+     */
+    private suspend fun turnWheel(): Triple<StepStatus, String, String?> {
+        val modes = MoreWheel.modes(state.availableModes)
+        val count = modes.size + MoreWheel.TOOL_COUNT
+        var rotation = 0f
+        val problems = mutableListOf<String>()
+        val timings = mutableListOf<Pair<String, Long>>()
+        for ((index, mode) in modes.withIndex()) {
+            val name = AutoTestPlan.modeName(mode)
+            rotation = MoreWheel.rotationToFocus(index, count, rotation)
+            val inSlot = modes.getOrNull(MoreWheel.focusedIndex(count, rotation))
+            if (inSlot != mode || !MoreWheel.isVisible(index, count, rotation)) {
+                problems += "$name didn't turn into the slot (found ${inSlot?.let(AutoTestPlan::modeName) ?: "a tool"})"
+                continue
+            }
+            val started = SystemClock.elapsedRealtime()
+            try {
+                enterMode(mode)
+                timings += name to SystemClock.elapsedRealtime() - started
+            } catch (e: StepFailure) {
+                problems += e.message.orEmpty()
+            }
+        }
+        enterMode(CaptureMode.PHOTO)
+        val opened = timings.joinToString { (name, ms) -> "$name ${ms} ms" }
+        return if (problems.isEmpty()) {
+            Triple(StepStatus.PASS, "Turned to and opened all ${modes.size} modes: $opened", null)
+        } else {
+            Triple(StepStatus.FAIL, problems.joinToString("; ") + if (opened.isEmpty()) "" else ". Opened: $opened", null)
+        }
+    }
+
     /** On a tripod the phone can't turn, so this checks the sweep starts and stops cleanly. */
     private suspend fun sweepPanorama(): Triple<StepStatus, String, String?> {
         vm.eventConsumed()
@@ -260,6 +350,74 @@ class AutoTestRunner(
             CameraEvent.PanoramaTooShort -> Triple(StepStatus.INFO, "Started and stopped cleanly ($frames frame). Stitching needs a hand-held sweep", null)
             CameraEvent.CaptureFailed -> Triple(StepStatus.FAIL, "The app said the panorama failed", null)
             null -> Triple(StepStatus.FAIL, "The sweep didn't finish in ${SAVE_TIMEOUT_MS / 1000}s", null)
+            else -> Triple(StepStatus.FAIL, "Unexpected result: $event", null)
+        }
+    }
+
+    /**
+     * Portrait's live blur as the viewfinder runs it: how many frames a second it keeps up and how
+     * long finding the subject takes. On a tripod there may be nobody in view; that is reported,
+     * not failed.
+     */
+    private suspend fun watchPortrait(): Triple<StepStatus, String, String?> {
+        vm.resetPortraitStats()
+        delay(PORTRAIT_WATCH_MS)
+        val s = vm.portraitStats()
+        if (s.frames == 0) return Triple(StepStatus.FAIL, "The live blur didn't run", null)
+        val speed = "%.0f fps, %.0f ms a frame".format(java.util.Locale.US, s.fps, s.avgRenderMs)
+        val finding = "subject found in ${s.found} of ${s.finds} looks, %.0f ms each".format(java.util.Locale.US, s.avgFindMs)
+        return when {
+            s.found == 0 -> Triple(StepStatus.INFO, "Nobody in view, so nothing to keep sharp ($speed; ${s.finds} looks, %.0f ms each). Stand in front of the phone for a full check".format(java.util.Locale.US, s.avgFindMs), null)
+            s.fps < PORTRAIT_MIN_FPS -> Triple(StepStatus.FAIL, "Too slow to follow a moving subject: $speed; $finding", null)
+            s.fps < PORTRAIT_GOOD_FPS -> Triple(StepStatus.INFO, "Works but below ${PORTRAIT_GOOD_FPS.toInt()} fps: $speed; $finding", null)
+            else -> Triple(StepStatus.PASS, "Live blur at $speed; $finding", null)
+        }
+    }
+
+    /**
+     * Portrait's moving-subject check, run on this phone's processor: a made-up subject crosses
+     * the frame while its masks arrive late, as on a real phone. Fails if the blur would cut into
+     * the subject, as in Raja's sample from Dec 2026, or if following it is too slow.
+     */
+    private suspend fun portraitMotion(): Triple<StepStatus, String, String?> {
+        val r = withContext(kotlinx.coroutines.Dispatchers.Default) { PortraitMotionCheck.run() }
+        val summary = "%.1f%% of the subject blurred at worst (%.1f%% without following), %.0f%% of the background left sharp around it, %.1f ms a frame, %d of %d frames lost".format(
+            java.util.Locale.US, r.croppedTracked * 100, r.croppedStale * 100, r.sharpBackground * 100, r.trackMs, r.lostFrames, r.frames,
+        )
+        return when {
+            r.croppedTracked > PORTRAIT_MAX_CROPPED || r.lostFrames > 0 -> Triple(StepStatus.FAIL, "Cut into the moving subject: $summary", null)
+            r.trackMs > PORTRAIT_MAX_TRACK_MS -> Triple(StepStatus.FAIL, "Kept the subject sharp but too slowly: $summary", null)
+            else -> Triple(StepStatus.PASS, "Moving subject kept sharp: $summary", null)
+        }
+    }
+
+    /**
+     * On a tripod the phone can't walk round the object, so this checks the capture starts, takes and
+     * saves the first angle into its own set, and stops cleanly.
+     */
+    private suspend fun captureObject(): Triple<StepStatus, String, String?> {
+        vm.eventConsumed()
+        vm.onShutter()
+        val started = withTimeoutOrNull(SETTING_TIMEOUT_MS * 2) { vm.uiState.first { it.objectCapturing || it.event != null } }
+            ?: return Triple(StepStatus.FAIL, "The object capture didn't start", null)
+        if (!started.objectCapturing) {
+            val event = started.event
+            vm.eventConsumed()
+            return Triple(StepStatus.FAIL, "The object capture didn't start: $event (no rotation sensor reading?)", null)
+        }
+        delay(PANORAMA_HOLD_MS)
+        val angles = state.objectGuide?.taken?.size ?: 0
+        vm.onShutter()
+        val event = withTimeoutOrNull(SAVE_TIMEOUT_MS) { vm.uiState.first { it.event != null && !it.objectCapturing }.event }
+        vm.eventConsumed()
+        return when (event) {
+            is CameraEvent.ObjectCaptured -> Triple(
+                StepStatus.PASS,
+                "Took $angles angle(s), saved ${event.shots} photo(s) as set ${event.setId} in DCIM/Camoron Objects",
+                event.uri,
+            )
+            CameraEvent.CaptureFailed -> Triple(StepStatus.FAIL, "The app said the object capture failed", null)
+            null -> Triple(StepStatus.FAIL, "The object capture didn't finish in ${SAVE_TIMEOUT_MS / 1000}s", null)
             else -> Triple(StepStatus.FAIL, "Unexpected result: $event", null)
         }
     }
@@ -300,7 +458,57 @@ class AutoTestRunner(
             vm.setPortraitAperture(setup.fNumber)
             true
         }
+        is StepSetup.Dials -> setDials(setup)
+        is StepSetup.DialSweep -> sweepDials(setup)
     }
+
+    /**
+     * Sets the Pro dials as the screen's dials do, then checks the sensor really runs at them: the
+     * live ISO and shutter must come within a third of a stop. False when the camera ignores them.
+     */
+    private suspend fun setDials(dials: StepSetup.Dials): Boolean {
+        val wanted = ManualSettings(
+            iso = dials.iso,
+            exposureTimeNs = dials.shutterNs,
+            exposureCompensation = dials.evSteps,
+            whiteBalance = dials.kelvin?.let { WhiteBalance.Kelvin(it) } ?: WhiteBalance.Auto,
+        )
+        vm.updateSettings { wanted }
+        if (withTimeoutOrNull(SETTING_TIMEOUT_MS) { vm.uiState.first { it.settings == wanted } } == null) return false
+        if (dials.iso == null && dials.shutterNs == null) return true
+        return withTimeoutOrNull(SETTING_TIMEOUT_MS) {
+            vm.uiState.first { s ->
+                val live = (s.cameraState as? CameraState.Previewing)?.liveExposure ?: return@first false
+                (dials.iso == null || withinThirdStop(live.iso.toDouble(), dials.iso.toDouble())) &&
+                    (dials.shutterNs == null || withinThirdStop(live.exposureTimeNs.toDouble(), dials.shutterNs.toDouble()))
+            }
+        } != null
+    }
+
+    /**
+     * Turns the ISO then the shutter dial through every click at finger speed (one click a frame),
+     * as a fast drag or fling does, then settles on one click: the preview must stay up and the
+     * sensor must reach the settled values within the usual time, or the dials would feel laggy.
+     */
+    private suspend fun sweepDials(sweep: StepSetup.DialSweep): Boolean {
+        (sweep.isoStops + sweep.isoStops.reversed()).forEach { iso ->
+            vm.updateSettings { it.copy(iso = iso, exposureTimeNs = sweep.settleShutterNs) }
+            delay(FRAME_MS)
+        }
+        (sweep.shutterStops + sweep.shutterStops.reversed()).forEach { ns ->
+            vm.updateSettings { it.copy(iso = sweep.settleIso, exposureTimeNs = ns) }
+            delay(FRAME_MS)
+        }
+        if (!awaitPreview(OPEN_TIMEOUT_MS)) throw StepFailure("The preview stopped while the dials were turned: ${state.cameraState}")
+        val settled = SystemClock.elapsedRealtime()
+        val ok = setDials(StepSetup.Dials(iso = sweep.settleIso, shutterNs = sweep.settleShutterNs))
+        DiagnosticLog.info("autotest", "dial sweep settled in ${SystemClock.elapsedRealtime() - settled} ms")
+        if (!ok) throw StepFailure("After the sweep the camera didn't settle on ISO ${sweep.settleIso} in ${SETTING_TIMEOUT_MS / 1000}s")
+        return true
+    }
+
+    private fun withinThirdStop(actual: Double, wanted: Double): Boolean =
+        actual > 0 && wanted > 0 && kotlin.math.abs(kotlin.math.log2(actual / wanted)) <= THIRD_STOP
 
     private suspend fun undo(setup: StepSetup) {
         when (setup) {
@@ -316,6 +524,7 @@ class AutoTestRunner(
                 vm.updateSettings { ManualSettings.AUTO }
             }
             StepSetup.Raw -> vm.setRawEnabled(false)
+            is StepSetup.Dials, is StepSetup.DialSweep -> vm.updateSettings { ManualSettings.AUTO }
             is StepSetup.Aperture -> vm.setPortraitAperture(PhotoAdjustments.DEFAULT_APERTURE)
         }
         awaitPreview(OPEN_TIMEOUT_MS)
@@ -370,6 +579,10 @@ class AutoTestRunner(
             vm.onShutter()
             withTimeoutOrNull(SAVE_TIMEOUT_MS) { vm.uiState.first { !it.panoramaSweeping } }
         }
+        if (state.objectCapturing) {
+            vm.onShutter()
+            withTimeoutOrNull(SAVE_TIMEOUT_MS) { vm.uiState.first { !it.objectCapturing } }
+        }
         if (state.countdown != null) vm.onShutter()
         vm.eventConsumed()
     }
@@ -413,8 +626,12 @@ class AutoTestRunner(
 
     private fun stepBudget(step: TestStep): Long = when (step.action) {
         TestAction.VIDEO -> step.recordSeconds * 1000L + 2 * SAVE_TIMEOUT_MS + 2 * OPEN_TIMEOUT_MS
-        TestAction.PANORAMA -> PANORAMA_HOLD_MS + SAVE_TIMEOUT_MS + 2 * OPEN_TIMEOUT_MS
+        TestAction.PANORAMA, TestAction.OBJECT -> PANORAMA_HOLD_MS + SAVE_TIMEOUT_MS + 2 * OPEN_TIMEOUT_MS
         TestAction.PHOTO -> photoTimeout(step) + SAVE_TIMEOUT_MS + 3 * OPEN_TIMEOUT_MS
+        TestAction.MODEL_3D -> AutoTestPlan.MODEL_SHOTS * (photoTimeout(step) + OPEN_TIMEOUT_MS) + MODEL_BUILD_TIMEOUT_MS + SAVE_TIMEOUT_MS
+        TestAction.MODE_WHEEL -> (CaptureMode.entries.size + 2) * (OPEN_TIMEOUT_MS + SETTING_TIMEOUT_MS)
+        TestAction.PORTRAIT_LIVE -> PORTRAIT_WATCH_MS + 2 * OPEN_TIMEOUT_MS
+        TestAction.PORTRAIT_MOTION -> PORTRAIT_MOTION_BUDGET_MS + 2 * OPEN_TIMEOUT_MS
     }
 
     private fun photoTimeout(step: TestStep): Long = when {
@@ -430,8 +647,19 @@ class AutoTestRunner(
         const val SAVE_TIMEOUT_MS = 60_000L
         const val SETTLE_MS = 1_500L
         const val SHORT_MS = 400L
+        const val FRAME_MS = 16L
+        const val THIRD_STOP = 0.34
         const val PANORAMA_HOLD_MS = 3_000L
+        const val PORTRAIT_WATCH_MS = 4_000L
+        const val PORTRAIT_MOTION_BUDGET_MS = 30_000L
+        /** Below this the blur visibly trails a moving subject. */
+        const val PORTRAIT_MIN_FPS = 12f
+        const val PORTRAIT_GOOD_FPS = 20f
+        const val PORTRAIT_MAX_CROPPED = 0.02f
+        const val PORTRAIT_MAX_TRACK_MS = 12f
         const val MAX_CYCLES = 5
         const val ESTIMATED_STEPS_PER_SIDE = 20
+        const val MODEL_BUILD_TIMEOUT_MS = 180_000L
+        const val SCAN3D_NAME = "3D Scanner"
     }
 }

@@ -9,6 +9,8 @@
     <string name="mode_more">More</string>
     <string name="tool_qr">QR scanner</string>
     <string name="tool_document">Doc scanner</string>
+    <string name="cd_more_wheel">Mode wheel. Turn it to bring a mode to the right, then tap the middle to open it, or tap any mode.</string>
+    <string name="wheel_tap_to_open">Tap to open</string>
     <string name="scanner_unavailable">The scanner needs Google Play services, which didn\'t open it.</string>
     <string name="qr_result_title">Scanned code</string>
     <string name="qr_open">Open</string>
@@ -31,6 +33,7 @@
     <string name="mode_timelapse">Timelapse</string>
     <string name="mode_panorama">Panorama</string>
     <string name="mode_sky">Sky</string>
+    <string name="mode_object">AR Object</string>
     <string name="sky_loading">Loading the stars…</string>
     <string name="sky_need_location">Allow location to see what\'s in your sky</string>
     <string name="sky_calibrate">Wave the phone in a figure of eight to steady the compass</string>
@@ -73,6 +76,14 @@
     </plurals>
     <string name="panorama_too_short">Turn the phone slowly to one side after tapping the shutter.</string>
     <string name="cd_finish_panorama">Finish panorama</string>
+    <string name="object_start">Put the object in the frame, tap the shutter, then walk slowly around it</string>
+    <string name="object_progress">%1$d of %2$d angles · keep walking around</string>
+    <string name="object_too_fast">Slow down for a sharp photo</string>
+    <plurals name="object_saved">
+        <item quantity="one">Saved %d photo of the object in DCIM/Camoron Objects</item>
+        <item quantity="other">Saved %d photos of the object in DCIM/Camoron Objects</item>
+    </plurals>
+    <string name="cd_finish_object">Finish object capture</string>
     <string name="cd_start_recording">Start recording</string>
     <string name="cd_stop_recording">Stop recording</string>
     <string name="cd_resolution">Video resolution</string>
@@ -89,6 +100,7 @@
     <string name="control_wb">White balance</string>
     <string name="control_auto">Auto</string>
     <string name="unsupported_on_camera">Not supported on this camera</string>
+    <string name="pro_meter">Meter %1$s EV</string>
     <string name="ev_off_in_manual">Off while ISO or shutter is manual</string>
     <string name="wb_auto">Auto</string>
     <string name="wb_daylight">Daylight</string>
@@ -141,4 +153,7 @@
     <string name="error_device">The camera stopped responding. Try reopening Camoron.</string>
     <string name="error_tap_to_retry">Tap to try again</string>
     <string name="error_no_camera">No usable camera was found.</string>
+    <string name="object_build_3d">Build 3D model</string>
+    <string name="object_build_3d_hint">Turn these photos into a 3D model you can spin, share and print.</string>
+    <string name="object_build_later">Later</string>
 </resources>

@@ -12,6 +12,7 @@ import android.view.OrientationEventListener
 import android.view.Surface
 import android.net.Uri
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import android.view.TextureView
 import android.widget.ImageView
@@ -72,9 +73,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -124,6 +127,11 @@ import com.camoron.domain.model.PixelSize
 fun CameraScreen(
     onOpenSettings: () -> Unit,
     onOpenPhoto: (String) -> Unit = {},
+    /**
+     * Opens the 3D Scanner on an Object mode set just taken; null where the scanner is hidden,
+     * and then no offer to build a model is made.
+     */
+    onBuild3d: ((setId: String) -> Unit)? = null,
     viewModel: CameraViewModel = hiltViewModel(),
     /**
      * The tester build's self-running test, drawn over the camera and driving [viewModel] itself.
@@ -150,7 +158,7 @@ fun CameraScreen(
     HideStatusBar()
     ShutterSounds(viewModel)
     ScreenFlashBrightness(state.screenFlash)
-    KeepScreenOn(state.recording || state.panoramaSweeping)
+    KeepScreenOn(state.recording || state.sweeping)
     RequestMicrophone(state.mode.video?.recordsSound == true)
     RequestLocationForSky(state.mode == CaptureMode.SKY, viewModel::onLocationAllowed)
     RequestLocationForSky(state.mode == CaptureMode.GEOTAG, viewModel::onLocationAllowed)
@@ -162,17 +170,43 @@ fun CameraScreen(
         SkyFeed(viewModel::skyOrientation, viewModel::skyLocation, viewModel::skyCompassUnreliable, viewModel::skyDeclination)
     }
 
+    // An Object mode set just saved, offered to the 3D Scanner.
+    var objectToBuild by remember { mutableStateOf<CameraEvent.ObjectCaptured?>(null) }
+    objectToBuild?.let { captured ->
+        AlertDialog(
+            onDismissRequest = { objectToBuild = null },
+            title = { Text(context.resources.getQuantityString(R.plurals.object_saved, captured.shots, captured.shots)) },
+            text = { Text(stringResource(R.string.object_build_3d_hint)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    objectToBuild = null
+                    onBuild3d?.invoke(captured.setId)
+                }) { Text(stringResource(R.string.object_build_3d)) }
+            },
+            dismissButton = { TextButton(onClick = { objectToBuild = null }) { Text(stringResource(R.string.object_build_later)) } },
+        )
+    }
+
     val failedText = stringResource(R.string.capture_failed)
     val recordingFailedText = stringResource(R.string.recording_failed)
     val panoramaShortText = stringResource(R.string.panorama_too_short)
     LaunchedEffect(state.event) {
         if (autoTest != null) return@LaunchedEffect
-        when (state.event) {
+        when (val event = state.event) {
             // Like the phone's own camera, a saved photo just shows up in the thumbnail.
             is CameraEvent.Saved -> Unit
             CameraEvent.CaptureFailed -> Toast.makeText(context, failedText, Toast.LENGTH_LONG).show()
             CameraEvent.RecordingFailed -> Toast.makeText(context, recordingFailedText, Toast.LENGTH_LONG).show()
             CameraEvent.PanoramaTooShort -> Toast.makeText(context, panoramaShortText, Toast.LENGTH_LONG).show()
+            is CameraEvent.ObjectCaptured -> if (onBuild3d != null && event.shots >= MIN_SHOTS_FOR_3D) {
+                objectToBuild = event
+            } else {
+                Toast.makeText(
+                    context,
+                    context.resources.getQuantityString(R.plurals.object_saved, event.shots, event.shots),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
             null -> return@LaunchedEffect
         }
         viewModel.eventConsumed()
@@ -236,7 +270,7 @@ fun CameraScreen(
                 modifier = Modifier.align(Alignment.TopCenter).then(previewArea),
                 onInsetReady = viewModel::onInsetSurfaceReady,
                 onInsetDestroyed = viewModel::onInsetSurfaceDestroyed,
-                portrait = viewModel::portraitPreview,
+                portrait = viewModel.livePortrait,
                 overlay = {
                     if (state.mode == CaptureMode.SKY) {
                         SkyOverlay(
@@ -374,7 +408,7 @@ private fun PreviewArea(
     onInsetReady: (SurfacePreviewTarget) -> Unit = {},
     onInsetDestroyed: () -> Unit = {},
     /** Portrait's live background blur; see [CameraPreview]. */
-    portrait: (suspend (IntArray, Int, Int) -> IntArray?)? = null,
+    portrait: LivePortrait? = null,
     /** Drawn over the camera's whole (partly clipped) picture, in its coordinates. */
     overlay: @Composable () -> Unit = {},
 ) {
@@ -399,7 +433,7 @@ private fun PreviewArea(
                     .pointerInput(Unit) {
                         detectTransformGestures { _, _, zoom, _ -> if (zoom != 1f) onPinch(zoom) }
                     }
-                    .modeSwipe(enabled = !state.recording && !state.panoramaSweeping) { step -> swipeMode(step) },
+                    .modeSwipe(enabled = !state.recording && !state.sweeping) { step -> swipeMode(step) },
             ) {
                 // Video frames arrive already enhanced by the camera's renderer.
                 CameraPreview(
@@ -413,7 +447,6 @@ private fun PreviewArea(
                     onSurfaceDestroyed = onSurfaceDestroyed,
                     modifier = Modifier.fillMaxSize().then(if (shapeBlur > 0f) Modifier.blur(SHAPE_BLUR * shapeBlur) else Modifier),
                     portrait = portrait.takeIf { state.mode == CaptureMode.PORTRAIT },
-                    portraitKey = state.portraitAperture to state.portraitFocus,
                 )
                 FocusIndicator(focusTarget, Modifier.fillMaxSize())
                 overlay()
@@ -462,6 +495,7 @@ private fun PreviewArea(
         }
         if (state.mode == CaptureMode.PANORAMA) PanoramaHint(state.panoramaFrames, state.panoramaVertical)
         state.panoramaGuide?.let { PanoramaGuideOverlay(it) }
+        if (state.mode == CaptureMode.OBJECT) ObjectCaptureOverlay(state.objectGuide)
     }
 }
 
@@ -483,25 +517,17 @@ private fun CameraPreview(
     onSurfaceDestroyed: () -> Unit,
     modifier: Modifier = Modifier,
     /**
-     * Portrait's live blur: given a small copy of the picture (ARGB, width, height), returns the
-     * blurred background with the subject left clear, drawn over the sharp preview. [portraitKey]
-     * changes when the blur should be redone straight away (the aperture moved).
+     * Portrait's live blur, drawn over the sharp preview: the background blurred, the subject left
+     * clear where it is in the latest frame; see [LivePortrait].
      */
-    portrait: (suspend (IntArray, Int, Int) -> IntArray?)? = null,
-    portraitKey: Any? = null,
+    portrait: LivePortrait? = null,
 ) {
     val ready by rememberUpdatedState(onSurfaceReady)
     var textureView by remember { mutableStateOf<PreviewTextureView?>(null) }
     var portraitOverlay by remember { mutableStateOf<Bitmap?>(null) }
-    // The blur is worked out on a frame that is already a moment old, so it only shows while the
-    // picture holds still; as soon as the phone or the subject moves it fades out, rather than
-    // leaving a ghost of where things were.
     val overlayAlpha = remember { Animatable(0f) }
     val portraitRun by rememberUpdatedState(portrait)
     val portraitOn = portrait != null && live
-    // Read inside the loop rather than restarting it: restarting on every slider move cleared the
-    // blur, so dragging the aperture showed a sharp picture until the finger stopped.
-    val currentKey by rememberUpdatedState(portraitKey)
     LaunchedEffect(portraitOn, textureView) {
         val view = textureView
         if (!portraitOn || view == null) {
@@ -509,50 +535,50 @@ private fun CameraPreview(
             portraitOverlay = null
             return@LaunchedEffect
         }
-        coroutineScope {
-            var source: IntArray? = null
-            fun show(visible: Boolean) {
-                launch { overlayAlpha.animateTo(if (visible) 1f else 0f, tween(if (visible) PORTRAIT_FADE_IN_MS else PORTRAIT_FADE_OUT_MS)) }
-            }
-            launch {
+        // Two bitmaps taking turns: one on screen while the next frame's blur is written into the other.
+        val buffers = arrayOfNulls<Bitmap>(2)
+        var next = 0
+        // Kept, as the parameter is gone by the time Portrait is left.
+        val opened = portraitRun
+        try {
+            coroutineScope {
+                var finding: Job? = null
+                var shown = false
+                fun show(visible: Boolean) {
+                    if (visible == shown) return
+                    shown = visible
+                    launch { overlayAlpha.animateTo(if (visible) 1f else 0f, tween(if (visible) PORTRAIT_FADE_IN_MS else PORTRAIT_FADE_OUT_MS)) }
+                }
                 while (true) {
-                    delay(PORTRAIT_MOTION_CHECK_MS)
-                    val shownFrom = source ?: continue
-                    val now = view.portraitFrame() ?: continue
-                    if (pictureMoved(shownFrom, now.first)) {
-                        source = null
-                        show(false)
+                    val started = System.nanoTime()
+                    val frame = view.portraitFrame()
+                    val live = portraitRun
+                    if (frame != null && live != null) {
+                        val (pixels, w, h) = frame
+                        // The models look for the subject whenever they're free, on their own
+                        // copy; meanwhile every frame is blurred around the subject as it moves.
+                        if (finding?.isActive != true) {
+                            val copy = pixels.copyOf()
+                            finding = launch { live.findSubject(copy, w, h) }
+                        }
+                        val result = live.render(pixels, w, h)
+                        if (result != null) {
+                            val target = buffers[next]?.takeIf { it.width == w && it.height == h }
+                                ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { buffers[next] = it }
+                            target.setPixels(result, 0, w, 0, 0, w, h)
+                            portraitOverlay = target
+                            next = 1 - next
+                            show(true)
+                        } else {
+                            show(false)
+                        }
                     }
+                    val spentMs = (System.nanoTime() - started) / 1_000_000
+                    delay((PORTRAIT_FRAME_MS - spentMs).coerceAtLeast(PORTRAIT_MIN_GAP_MS))
                 }
             }
-            while (true) {
-                val started = System.nanoTime()
-                val keyUsed = currentKey
-                val frame = view.portraitFrame()
-                val run = portraitRun
-                if (frame != null && run != null) {
-                    val (pixels, w, h) = frame
-                    val result = run(pixels, w, h)
-                    val after = view.portraitFrame()?.first
-                    if (result != null && after != null && !pictureMoved(pixels, after)) {
-                        portraitOverlay = Bitmap.createBitmap(result, w, h, Bitmap.Config.ARGB_8888)
-                        source = after
-                        show(true)
-                    } else {
-                        source = null
-                        show(false)
-                    }
-                }
-                val spentMs = (System.nanoTime() - started) / 1_000_000
-                // Wait for the next frame, but redo the blur straight away when the aperture or the
-                // sharp point changes, so the background follows the slider as it moves.
-                val key = keyUsed
-                var waitMs = (PORTRAIT_FRAME_MS - spentMs).coerceAtLeast(PORTRAIT_MIN_GAP_MS)
-                while (waitMs > 0 && currentKey == key) {
-                    delay(PORTRAIT_MIN_GAP_MS)
-                    waitMs -= PORTRAIT_MIN_GAP_MS
-                }
-            }
+        } finally {
+            opened?.stop()
         }
     }
     val destroyed by rememberUpdatedState(onSurfaceDestroyed)
@@ -618,31 +644,14 @@ private fun CameraPreview(
 }
 
 private val FREEZE_BLUR = 12.dp
-/** How often Portrait's live blur is redone, at most; slower phones simply take longer per frame. */
-private const val PORTRAIT_FRAME_MS = 100L
-private const val PORTRAIT_MIN_GAP_MS = 16L
-/** How often the live picture is compared with the one the blur was made from. */
-private const val PORTRAIT_MOTION_CHECK_MS = 60L
-private const val PORTRAIT_FADE_IN_MS = 180
+/**
+ * How often Portrait's live blur is redone: about 30 times a second, so it keeps up with a moving
+ * subject; slower phones simply take longer per frame.
+ */
+private const val PORTRAIT_FRAME_MS = 33L
+private const val PORTRAIT_MIN_GAP_MS = 8L
+private const val PORTRAIT_FADE_IN_MS = 150
 private const val PORTRAIT_FADE_OUT_MS = 90
-/** Average brightness change (0 to 255) between two small frames that counts as the picture moving. */
-private const val PORTRAIT_MOTION_LIMIT = 12f
-
-/** Whether two same-sized small frames differ enough that a blur made from [before] no longer fits [after]. */
-private fun pictureMoved(before: IntArray, after: IntArray): Boolean {
-    if (before.size != after.size) return true
-    var total = 0f
-    var count = 0
-    var i = 0
-    while (i < before.size) {
-        total += kotlin.math.abs(luma(before[i]) - luma(after[i]))
-        count++
-        i += 3
-    }
-    return count == 0 || total / count > PORTRAIT_MOTION_LIMIT
-}
-
-private fun luma(c: Int): Float = 0.299f * ((c shr 16) and 0xFF) + 0.587f * ((c shr 8) and 0xFF) + 0.114f * (c and 0xFF)
 private const val UNFREEZE_FADE_MS = 220
 
 private class PreviewTextureView(
@@ -814,7 +823,8 @@ private fun BottomBar(
                 ShutterButton(
                     busy = state.isCapturing,
                     counting = state.countdown != null,
-                    sweeping = state.panoramaSweeping,
+                    sweeping = state.sweeping,
+                    finishDescription = if (state.objectCapturing) R.string.cd_finish_object else R.string.cd_finish_panorama,
                     enabled = state.cameraState is CameraState.Previewing,
                     onClick = onCapture,
                 )
@@ -854,11 +864,18 @@ private fun BottomBar(
  * being taken a warm arc runs around the ring; during a timer the disc turns red to cancel.
  */
 @Composable
-private fun ShutterButton(busy: Boolean, counting: Boolean, sweeping: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun ShutterButton(
+    busy: Boolean,
+    counting: Boolean,
+    sweeping: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    finishDescription: Int = R.string.cd_finish_panorama,
+) {
     val description = stringResource(
         when {
             counting -> R.string.cd_cancel_timer
-            sweeping -> R.string.cd_finish_panorama
+            sweeping -> finishDescription
             else -> R.string.cd_shutter
         },
     )
@@ -1145,3 +1162,6 @@ private const val FRAME_MS = 280
 private val SHAPE_BLUR = 16.dp
 private const val BLINK_ALPHA = 0.6f
 private val MODE_ROW_HEIGHT = 36.dp
+
+/** Fewest Object mode photos worth offering to the 3D Scanner (ScanMath.MIN_SHOTS). */
+private const val MIN_SHOTS_FOR_3D = 4

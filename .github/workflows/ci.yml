@@ -31,6 +31,10 @@ jobs:
       - name: Assemble debug, fast and tester APKs
         run: ./gradlew assembleDebug assembleFast assembleAutotest --stacktrace
 
+      # Google Play rejects apps whose 64-bit native libraries don't work on 16 KB memory pages.
+      - name: Check native libraries are 16 KB page-size aligned
+        run: python3 tools/check_16kb_alignment.py app/build/outputs/apk/debug/*.apk app/build/outputs/apk/fast/*.apk app/build/outputs/apk/autotest/*.apk
+
       - name: Android lint
         run: ./gradlew :app:lintDebug
 

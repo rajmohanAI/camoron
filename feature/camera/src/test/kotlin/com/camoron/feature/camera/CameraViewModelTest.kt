@@ -72,6 +72,11 @@ class CameraViewModelTest {
         var saved = 0
         val finishedVideos = mutableListOf<Boolean>()
         override suspend fun save(image: CapturedImage): String = "content://saved/${++saved}"
+        val albumSaves = mutableListOf<Triple<String, String, String?>>()
+        override suspend fun saveToAlbum(image: CapturedImage, album: String, name: String, comment: String?): String {
+            albumSaves += Triple(album, name, comment)
+            return "content://object/${albumSaves.size}"
+        }
         override suspend fun createVideo(timestampMillis: Long) = object : PendingVideo {
             override val fileDescriptor = FileDescriptor()
             override suspend fun finish(keep: Boolean): String? {
@@ -93,7 +98,13 @@ class CameraViewModelTest {
             return frames.first()
         }
         val previewStrengths = mutableListOf<Float>()
-        override suspend fun portraitPreview(pixels: IntArray, width: Int, height: Int, strength: Float, focus: com.camoron.domain.model.ImagePoint?): IntArray? {
+        val subjectFocus = mutableListOf<com.camoron.domain.model.ImagePoint?>()
+        override suspend fun portraitSubject(pixels: IntArray, width: Int, height: Int, focus: com.camoron.domain.model.ImagePoint?): FloatArray? {
+            subjectFocus += focus
+            // The left half of the frame is the subject.
+            return FloatArray(width * height) { if (it % width < width / 2) 1f else 0f }
+        }
+        override suspend fun portraitOverlay(pixels: IntArray, width: Int, height: Int, mask: FloatArray, strength: Float): IntArray? {
             previewStrengths += strength
             return IntArray(width * height)
         }
@@ -228,6 +239,64 @@ class CameraViewModelTest {
     }
 
     @Test
+    fun `an object capture takes a photo every 15 degrees walked round and saves them as one set`() = runTest {
+        val vm = viewModel()
+        vm.onSurfaceReady(Target(1440, 1080))
+        vm.setMode(CaptureMode.OBJECT)
+        assertThat(vm.uiState.value.showFlashControl).isFalse()
+        vm.onShutter()
+        runCurrent()
+        assertThat(vm.uiState.value.objectCapturing).isTrue()
+        assertThat(vm.uiState.value.objectGuide?.taken).containsExactly(0)
+        assertThat(controller.exposureLocks).containsExactly(true)
+        // Mode and camera stay put while walking round.
+        vm.setMode(CaptureMode.PHOTO)
+        assertThat(vm.uiState.value.mode).isEqualTo(CaptureMode.OBJECT)
+
+        // Walk slowly round to 50°: photos at 15°, 30° and 45°.
+        for (i in 1..50) {
+            rotation.yaw = Math.toRadians(i.toDouble()).toFloat()
+            advanceTimeBy(80)
+        }
+        assertThat(vm.uiState.value.objectGuide?.taken).containsExactly(0, 1, 2, 3)
+
+        vm.onShutter()
+        advanceTimeBy(200)
+        runCurrent()
+        assertThat(vm.uiState.value.objectCapturing).isFalse()
+        assertThat(rotation.listening).isFalse()
+        assertThat(controller.exposureLocks).containsExactly(true, false).inOrder()
+        val saves = media.albumSaves
+        assertThat(saves).hasSize(4)
+        assertThat(saves.map { it.first }.toSet()).hasSize(1)
+        val set = saves.first().first
+        assertThat(saves[1].second).isEqualTo("${set}_01_015")
+        assertThat(saves[3].third).isEqualTo("camoron-object set=$set yaw=45 pitch=0 slot=03 of=24")
+        assertThat(vm.uiState.value.event).isEqualTo(CameraEvent.ObjectCaptured(set, 4, "content://object/4"))
+        assertThat(vm.uiState.value.photosSaving).isEqualTo(0)
+    }
+
+    @Test
+    fun `an object capture waits while the phone turns too fast`() = runTest {
+        val vm = viewModel()
+        vm.onSurfaceReady(Target(1440, 1080))
+        vm.setMode(CaptureMode.OBJECT)
+        vm.onShutter()
+        runCurrent()
+        // A sudden swing straight to 15°: too fast for a sharp photo.
+        rotation.yaw = Math.toRadians(15.0).toFloat()
+        advanceTimeBy(50)
+        assertThat(vm.uiState.value.objectGuide?.tooFast).isTrue()
+        assertThat(vm.uiState.value.objectGuide?.taken).containsExactly(0)
+        // Held there, it settles and the photo is taken.
+        advanceTimeBy(1_000)
+        assertThat(vm.uiState.value.objectGuide?.taken).containsExactly(0, 1)
+        assertThat(vm.uiState.value.objectGuide?.tooFast).isFalse()
+        vm.onShutter()
+        advanceTimeBy(200)
+    }
+
+    @Test
     fun `a panorama without turning saves nothing and says why`() = runTest {
         val vm = viewModel()
         vm.onSurfaceReady(Target(1440, 1080))
@@ -299,11 +368,30 @@ class CameraViewModelTest {
     fun `the portrait preview blurs as much as the aperture slider says`() = runTest {
         val vm = viewModel()
         vm.setMode(CaptureMode.PORTRAIT)
+        val frame = IntArray(8 * 8) { if (it % 8 < 4) 0xFF202020.toInt() else 0xFFC0C0C0.toInt() }
+        // Nothing is blurred before the subject has been found.
+        assertThat(vm.livePortrait.render(frame, 8, 8)).isNull()
+        vm.livePortrait.findSubject(frame, 8, 8)
         vm.setPortraitAperture(1.8f)
-        assertThat(vm.portraitPreview(IntArray(4), 2, 2)).hasLength(4)
+        assertThat(vm.livePortrait.render(frame, 8, 8)).hasLength(64)
         vm.setPortraitAperture(3.6f)
-        vm.portraitPreview(IntArray(4), 2, 2)
+        vm.livePortrait.render(frame, 8, 8)
         assertThat(processor.previewStrengths).containsExactly(1f, 0.5f).inOrder()
+        val stats = vm.portraitStats()
+        assertThat(stats.frames).isEqualTo(3)
+        assertThat(stats.blurred).isEqualTo(2)
+        assertThat(stats.found).isEqualTo(1)
+    }
+
+    @Test
+    fun `leaving portrait forgets the subject`() = runTest {
+        val vm = viewModel()
+        vm.setMode(CaptureMode.PORTRAIT)
+        val frame = IntArray(8 * 8) { if (it % 8 < 4) 0xFF202020.toInt() else 0xFFC0C0C0.toInt() }
+        vm.livePortrait.findSubject(frame, 8, 8)
+        assertThat(vm.livePortrait.render(frame, 8, 8)).isNotNull()
+        vm.livePortrait.stop()
+        assertThat(vm.livePortrait.render(frame, 8, 8)).isNull()
     }
 
     @Test

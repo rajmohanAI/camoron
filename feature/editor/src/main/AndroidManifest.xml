@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Shares the 3D Scanner's .glb and .ply files with other apps. -->
+        <provider
+            android:name="com.camoron.feature.editor.ScanFileProvider"
+            android:authorities="${applicationId}.scan3d.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/scan3d_paths" />
+        </provider>
+    </application>
+</manifest>
