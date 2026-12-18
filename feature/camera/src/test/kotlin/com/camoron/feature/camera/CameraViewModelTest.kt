@@ -468,9 +468,10 @@ class CameraViewModelTest {
 
     @Test
     fun `slo-mo opens a silent slow-motion video session without the 4k choice`() = runTest {
-        controller.all = listOf(back.copy(videoResolutions = setOf(VideoResolution.FHD, VideoResolution.UHD)), front)
+        controller.all = listOf(back.copy(videoResolutions = setOf(VideoResolution.FHD, VideoResolution.UHD), supportsHighSpeedVideo = true), front)
         val vm = viewModel()
         vm.onSurfaceReady(Target(1440, 1080))
+        assertThat(vm.uiState.value.availableModes).contains(CaptureMode.SLOW_MOTION)
         vm.setMode(CaptureMode.SLOW_MOTION)
         vm.onSurfaceReady(Target(1080, 1920))
         assertThat(controller.videoOpened.last().kind).isEqualTo(VideoKind.SLOW_MOTION)
@@ -918,6 +919,29 @@ class CameraViewModelTest {
         vm.setMode(CaptureMode.PHOTO)
         assertThat(controller.openedHighRes.last()).isFalse()
         assertThat(vm.uiState.value.showAspectControl).isTrue()
+    }
+
+    @Test
+    fun `slow motion is hidden where the camera has no high-speed video`() = runTest {
+        controller.all = listOf(back.copy(supportsHighSpeedVideo = false), front)
+        val vm = viewModel()
+        vm.onSurfaceReady(Target(1440, 1080))
+        assertThat(vm.uiState.value.availableModes).doesNotContain(CaptureMode.SLOW_MOTION)
+        assertThat(vm.uiState.value.availableModes).contains(CaptureMode.VIDEO)
+    }
+
+    @Test
+    fun `slow motion goes away when the phone refuses its high-speed session`() = runTest {
+        val fast = back.copy(supportsHighSpeedVideo = true)
+        controller.all = listOf(fast, front)
+        val vm = viewModel()
+        vm.onSurfaceReady(Target(1440, 1080))
+        vm.setMode(CaptureMode.SLOW_MOTION)
+        vm.onSurfaceReady(Target(1080, 1920))
+        // The camera opened at the normal rate and now reports no high-speed video.
+        controller.state.value = CameraState.Previewing(fast.copy(supportsHighSpeedVideo = false), ManualSettings.AUTO, null)
+        assertThat(vm.uiState.value.availableModes).doesNotContain(CaptureMode.SLOW_MOTION)
+        assertThat(vm.uiState.value.mode).isEqualTo(CaptureMode.VIDEO)
     }
 
     @Test

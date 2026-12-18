@@ -16,8 +16,9 @@ internal data class MotionSensors(
 /**
  * The capture modes this phone can really do with [camera]'s side (front or back) open. A mode
  * the hardware can't support is left out, so the mode row and More wheel never offer something
- * that would only say "unavailable". Modes Camoron does in software (Portrait, Night, Slow motion,
- * Timelapse, Geo Tag) work on every camera.
+ * that would only say "unavailable". Slow motion needs the camera's own high-speed recording
+ * (120 fps or more), so it is only offered where that side's main camera has it. Modes Camoron
+ * does in software (Portrait, Night, Timelapse, Geo Tag) work on every camera.
  *
  * Before the cameras have been scanned ([camera] null) every mode is listed, so the row doesn't
  * jump at startup.
@@ -38,6 +39,8 @@ internal fun availableModes(profile: DeviceProfile, camera: CameraCapabilities?,
             // Walking round an object is tracked by the phone turning, and is done with the back camera.
             CaptureMode.OBJECT -> sensors.rotation && main.lensFacing == LensFacing.BACK
             CaptureMode.SKY -> sensors.compass
+            // Made-up in-between frames from a 30 fps camera aren't real slow motion, so it needs high-speed video.
+            CaptureMode.SLOW_MOTION -> main.supportsHighSpeedVideo
             else -> true
         }
     }

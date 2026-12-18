@@ -13,7 +13,7 @@ class ModeAvailabilityTest {
 
     private val allSensors = MotionSensors(rotation = true, compass = true)
 
-    private val back = camera("0", LensFacing.BACK).copy(highResJpegSize = PixelSize(8160, 6144))
+    private val back = camera("0", LensFacing.BACK).copy(highResJpegSize = PixelSize(8160, 6144), supportsHighSpeedVideo = true)
 
     /** A basic selfie camera: no manual controls, no RAW, nothing bigger than its usual photo. */
     private val front = camera("1", LensFacing.FRONT).copy(
@@ -63,6 +63,16 @@ class ModeAvailabilityTest {
         assertThat(availableModes(profile, front, allSensors)).doesNotContain(CaptureMode.OBJECT)
         assertThat(availableModes(profile, back, MotionSensors(rotation = false, compass = false)))
             .doesNotContain(CaptureMode.OBJECT)
+    }
+
+    @Test
+    fun `slow motion needs the camera's own high-speed video`() {
+        val profile = DeviceProfile(listOf(back, front), supportsConcurrentFrontBack = true)
+        assertThat(availableModes(profile, back, allSensors)).contains(CaptureMode.SLOW_MOTION)
+        assertThat(availableModes(profile, front, allSensors)).doesNotContain(CaptureMode.SLOW_MOTION)
+        val noHighSpeed = back.copy(supportsHighSpeedVideo = false)
+        assertThat(availableModes(DeviceProfile(listOf(noHighSpeed, front)), noHighSpeed, allSensors))
+            .doesNotContain(CaptureMode.SLOW_MOTION)
     }
 
     @Test

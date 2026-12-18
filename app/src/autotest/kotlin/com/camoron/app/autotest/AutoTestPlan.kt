@@ -174,8 +174,9 @@ object AutoTestPlan {
                         add(mode, "-4k", "$name, 4K, ${VIDEO_SECONDS}s", TestAction.VIDEO, StepSetup.Uhd, VIDEO_SECONDS)
                     }
                 }
-                CaptureMode.CINEMATIC, CaptureMode.SLOW_MOTION ->
-                    add(mode, "", "$name, ${VIDEO_SECONDS}s", TestAction.VIDEO, seconds = VIDEO_SECONDS)
+                CaptureMode.CINEMATIC -> add(mode, "", "$name, ${VIDEO_SECONDS}s", TestAction.VIDEO, seconds = VIDEO_SECONDS)
+                // Only offered where the camera films at high speed itself, so this checks that session opens.
+                CaptureMode.SLOW_MOTION -> add(mode, "", "$name (high-speed camera), ${VIDEO_SECONDS}s", TestAction.VIDEO, seconds = VIDEO_SECONDS)
                 CaptureMode.TIMELAPSE ->
                     add(mode, "", "$name, 5x, ${TIMELAPSE_SECONDS}s", TestAction.VIDEO, StepSetup.Timelapse(TimelapseSpeed.X5), TIMELAPSE_SECONDS)
                 else -> add(mode, "", name)

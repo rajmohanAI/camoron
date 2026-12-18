@@ -438,6 +438,10 @@ class CameraViewModel @Inject constructor(
     private var pendingVideo: PendingVideo? = null
 
     private var profile = DeviceProfile(emptyList())
+
+    /** Main cameras that list high-speed video but refused to open it for Camoron this run. */
+    private val highSpeedRefused = mutableSetOf<String>()
+
     private var surface: PreviewTarget? = null
 
     /** Dual capture's corner preview, for the second camera. */
@@ -485,7 +489,10 @@ class CameraViewModel @Inject constructor(
             camera.state.collect { state ->
                 _uiState.update { it.copy(cameraState = state) }
                 when (state) {
-                    is CameraState.Previewing -> retries = 0
+                    is CameraState.Previewing -> {
+                        retries = 0
+                        onPreviewCapabilities(state.capabilities)
+                    }
                     is CameraState.Error -> {
                         // Keep what was filmed before the camera went away.
                         if (pendingVideo != null) viewModelScope.launch { finishRecording() }
@@ -745,7 +752,7 @@ class CameraViewModel @Inject constructor(
             }
             // A mode the other side can't do (High-Res, Detail or Pro on many front cameras) falls
             // back to Photo, so the session below opens straight into it.
-            if (_uiState.value.mode !in availableModes(profile, target, motionSensors())) {
+            if (_uiState.value.mode !in modesFor(target)) {
                 _uiState.update { it.copy(mode = CaptureMode.PHOTO, portraitFocus = null) }
             }
             select(target)
@@ -1621,7 +1628,7 @@ class CameraViewModel @Inject constructor(
                 zoomRatio = zoom,
                 lensBase = base,
                 macroAvailable = capabilities.lensFacing == LensFacing.BACK && sameSide.any { camera -> camera.offersMacro },
-                availableModes = availableModes(profile, capabilities, motionSensors()),
+                availableModes = modesFor(capabilities),
                 activeExtension = extension,
             )
         }
@@ -1630,6 +1637,26 @@ class CameraViewModel @Inject constructor(
     }
 
     private fun motionSensors() = MotionSensors(rotation = rotation.hasRotation, compass = rotation.hasCompass)
+
+    /** The modes [camera]'s side offers, less Slow motion where the phone turned high speed down. */
+    private fun modesFor(camera: CameraCapabilities): Set<CaptureMode> {
+        val modes = availableModes(profile, camera, motionSensors())
+        val main = profile.bestCamera(camera.lensFacing) ?: camera
+        return if (main.cameraId in highSpeedRefused) modes - CaptureMode.SLOW_MOTION else modes
+    }
+
+    /**
+     * Some phones list high-speed video but keep it for their own camera app. The camera then
+     * reports it as unsupported once the session opens, and Slow motion is hidden from then on.
+     */
+    private fun onPreviewCapabilities(shown: CameraCapabilities) {
+        if (shown.supportsHighSpeedVideo) return
+        val main = profile.bestCamera(shown.lensFacing) ?: return
+        if (main.cameraId != shown.cameraId || !main.supportsHighSpeedVideo || !highSpeedRefused.add(main.cameraId)) return
+        val modes = modesFor(main)
+        _uiState.update { it.copy(availableModes = modes) }
+        if (_uiState.value.mode == CaptureMode.SLOW_MOTION) setModeUnchecked(CaptureMode.VIDEO)
+    }
 
     private fun openIfReady() {
         val state = _uiState.value
