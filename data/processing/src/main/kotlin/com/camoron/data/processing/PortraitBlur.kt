@@ -99,29 +99,14 @@ class PortraitBlur @Inject constructor(
     /**
      * The fast half of the live look, run on every frame: [pixels] ([width]×[height] ARGB) come
      * back as an overlay that holds the blurred background, with the subject ([mask], 1 sharp)
-     * left transparent so the sharp preview shows through it. Not synchronized, so it never waits
-     * for the models working on [previewSubject].
+     * left transparent so the sharp preview shows through it; see [PortraitMath.liveOverlay]. Not
+     * synchronized, so it never waits for the models working on [previewSubject].
      */
     fun previewOverlay(pixels: IntArray, width: Int, height: Int, mask: FloatArray, strength: Float): IntArray? {
         if (failed || previewFailed || width <= 0 || height <= 0 || pixels.size < width * height || mask.size < width * height) return null
         return try {
-            val n = width * height
-            val planes = Array(3) { FloatArray(n) }
-            for (i in 0 until n) {
-                val c = pixels[i]
-                planes[0][i] = PortraitMath.toLinear((c shr 16) and 0xFF)
-                planes[1][i] = PortraitMath.toLinear((c shr 8) and 0xFF)
-                planes[2][i] = PortraitMath.toLinear(c and 0xFF)
-            }
             val radius = max(1, (max(width, height) * BLUR_RADIUS * strength).roundToInt())
-            val blurred = PortraitMath.blurBackground(planes, mask, width, height, radius)
-            IntArray(n) { i ->
-                val alpha = ((1f - mask[i].coerceIn(0f, 1f)) * 255f).roundToInt()
-                (alpha shl 24) or
-                    (PortraitMath.toSrgbFast(blurred[0][i]) shl 16) or
-                    (PortraitMath.toSrgbFast(blurred[1][i]) shl 8) or
-                    PortraitMath.toSrgbFast(blurred[2][i])
-            }
+            PortraitMath.liveOverlay(pixels, width, height, mask, radius)
         } catch (e: OutOfMemoryError) {
             null
         }

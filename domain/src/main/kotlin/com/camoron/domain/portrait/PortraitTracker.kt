@@ -37,6 +37,17 @@ class PortraitTracker {
     private var samples = IntArray(0)
     private var sampleX = IntArray(0)
     private var sampleY = IntArray(0)
+    /**
+     * Background pixels (indices into the reference), well away from the subject, that show how
+     * much the whole picture brightened or darkened since the mask's frame (auto exposure) and how
+     * grainy it is.
+     */
+    private var backgroundSamples = IntArray(0)
+    /** Brightness of the frame being followed relative to the reference frame (auto exposure). */
+    private var gain = 1f
+    /** Previous answer of [follow], held for a moment when the subject can't be matched. */
+    private var lastShown: FloatArray? = null
+    private var lostRun = 0
     /** Where the subject is now, relative to where it was in the reference frame. */
     private var offsetX = 0
     private var offsetY = 0
@@ -56,9 +67,13 @@ class PortraitTracker {
         samples = IntArray(0)
         sampleX = IntArray(0)
         sampleY = IntArray(0)
+        backgroundSamples = IntArray(0)
         offsetX = 0
         offsetY = 0
         speed = 0f
+        gain = 1f
+        lastShown = null
+        lostRun = 0
     }
 
     /**
@@ -79,6 +94,7 @@ class PortraitTracker {
         samples = pickSamples(mask, w, h)
         sampleX = IntArray(samples.size) { samples[it] % w }
         sampleY = IntArray(samples.size) { samples[it] / w }
+        backgroundSamples = pickBackground(mask, w, h)
     }
 
     /**
@@ -94,6 +110,10 @@ class PortraitTracker {
 
         val wide = fresh
         fresh = false
+        // Auto exposure brightens or darkens the whole picture as the subject moves; compare like
+        // with like, or the whole frame looks changed and the background around the subject stays
+        // sharp (or the subject is lost and the blur blinks off).
+        val grain = measureExposure(ref, luma)
         val match = locate(ref, luma, wide)
         // The jump onto a new mask isn't the subject's speed: that is measured frame to frame.
         if (!wide) {
@@ -103,7 +123,20 @@ class PortraitTracker {
         offsetX = match.x
         offsetY = match.y
         lastResidual = match.residual
-        if (match.residual > LOST_RESIDUAL) return null
+        if (match.residual > LOST_RESIDUAL) {
+            // One bad frame (a flash of motion blur, a hand across the lens) shouldn't make the
+            // blur blink: hold the last answer, a little wider, for a few frames first.
+            val held = lastShown
+            lostRun++
+            if (held == null || lostRun > LOST_HOLD_FRAMES) {
+                lastShown = null
+                return null
+            }
+            val wider = maxFilter(held, w, h, (min(w, h) * HOLD_GROW).roundToInt().coerceAtLeast(1))
+            lastShown = wider
+            return wider.copyOf()
+        }
+        lostRun = 0
 
         val n = w * h
         val shifted = FloatArray(n)
@@ -126,6 +159,8 @@ class PortraitTracker {
         val reach = maxFilter(grown, w, h, (shortSide * CHANGE_REACH).roundToInt().coerceAtLeast(2))
         val changed = FloatArray(n)
         var anyChange = false
+        // A change has to stand out from the picture's grain to count.
+        val limit = max(CHANGE_LIMIT, grain * GRAIN_FACTOR)
         for (y in 0 until h) {
             val sy = y - offsetY
             val row = y * w
@@ -135,28 +170,63 @@ class PortraitTracker {
                 val sx = x - offsetX
                 // Changed from where the subject was (moved with it) and from what was here before
                 // (the background, which stays put): a part of the subject that didn't move as a whole.
-                val movedWith = if (sy in 0 until h && sx in 0 until w) abs(luma[i] - ref[sy * w + sx]) else 1f
-                val stayed = abs(luma[i] - ref[i])
-                if (movedWith > CHANGE_LIMIT && stayed > CHANGE_LIMIT) {
+                val movedWith = if (sy in 0 until h && sx in 0 until w) abs(luma[i] - ref[sy * w + sx] * gain) else 1f
+                val stayed = abs(luma[i] - ref[i] * gain)
+                if (movedWith > limit && stayed > limit) {
                     changed[i] = 1f
                     anyChange = true
                 }
             }
         }
-        if (!anyChange) return grown
-        // Soften the kept patches so they don't show as speckles, then take whichever keeps more.
-        val soft = boxBlur(changed, w, h, CHANGE_SOFTEN)
-        for (i in 0 until n) {
-            val keep = (soft[i] * 2f).coerceAtMost(1f)
-            if (keep > grown[i]) grown[i] = keep
+        if (anyChange) {
+            // Only patches count, not lone specks of grain: a pixel is kept if most of its
+            // neighbourhood changed, then the patch is softened so it doesn't show an edge.
+            val share = boxBlur(changed, w, h, CHANGE_SOFTEN)
+            for (i in 0 until n) changed[i] = if (share[i] >= PATCH_SHARE) 1f else 0f
+            val soft = boxBlur(maxFilter(changed, w, h, CHANGE_SOFTEN), w, h, CHANGE_SOFTEN)
+            for (i in 0 until n) {
+                val keep = (soft[i] * 2f).coerceAtMost(1f)
+                if (keep > grown[i]) grown[i] = keep
+            }
         }
+        lastShown = grown.copyOf()
         return grown
+    }
+
+    /**
+     * Sets [gain] from the background samples (how much brighter the frame is than the mask's)
+     * and returns the picture's grain: the typical brightness difference left after that.
+     */
+    private fun measureExposure(ref: FloatArray, luma: FloatArray): Float {
+        val picked = backgroundSamples
+        if (picked.size < MIN_BACKGROUND_SAMPLES) {
+            gain = 1f
+            return 0f
+        }
+        var now = 0f
+        var before = 0f
+        for (i in picked) {
+            now += luma[i]
+            before += ref[i]
+        }
+        gain = if (before > 1e-3f) (now / before).coerceIn(MIN_GAIN, MAX_GAIN) else 1f
+        // The median difference: the background the subject crossed or uncovered doesn't count.
+        val diffs = FloatArray(picked.size) { abs(luma[picked[it]] - ref[picked[it]] * gain) }
+        diffs.sort()
+        return diffs[diffs.size / 2]
     }
 
     /** How well the last frame matched the subject (mean brightness difference, 0 to 1); for the tester's report. */
     @get:Synchronized
     var lastResidual = 0f
         private set
+
+    /**
+     * How fast the subject is moving, in working pixels per frame (smoothed); the viewfinder asks
+     * the models for a fresh mask more often while it is high.
+     */
+    @get:Synchronized
+    val motion: Float get() = speed
 
     /** How far the subject has moved since its latest mask, in working pixels; for the tester's report. */
     @get:Synchronized
@@ -218,10 +288,28 @@ class PortraitTracker {
         for (k in 0 until count) {
             val x = sampleX[k] + dx
             val y = sampleY[k] + dy
-            total += if (x in 0 until w && y in 0 until h) abs(ref[samples[k]] - luma[y * w + x]) else OFF_FRAME
+            total += if (x in 0 until w && y in 0 until h) abs(ref[samples[k]] * gain - luma[y * w + x]) else OFF_FRAME
             if (total > cap) return Float.MAX_VALUE
         }
         return total / count
+    }
+
+    /** About [BACKGROUND_SAMPLES] background pixels, spread over the frame, clear of the subject's edge. */
+    private fun pickBackground(mask: FloatArray, w: Int, h: Int): IntArray {
+        val near = maxFilter(mask, w, h, (min(w, h) * BACKGROUND_CLEARANCE).roundToInt().coerceAtLeast(1))
+        val step = max(1, kotlin.math.sqrt(w * h / BACKGROUND_SAMPLES.toFloat()).roundToInt())
+        val picked = ArrayList<Int>(BACKGROUND_SAMPLES * 2)
+        var y = step / 2
+        while (y < h) {
+            var x = step / 2
+            while (x < w) {
+                val i = y * w + x
+                if (near[i] < 0.1f) picked += i
+                x += step
+            }
+            y += step
+        }
+        return picked.toIntArray()
     }
 
     private fun pickSamples(mask: FloatArray, w: Int, h: Int): IntArray {
@@ -270,6 +358,20 @@ class PortraitTracker {
         /** Brightness change (0 to 1) that counts as the picture having changed there. */
         private const val CHANGE_LIMIT = 0.07f
         private const val CHANGE_SOFTEN = 1
+        /** Share of a pixel's neighbourhood that must have changed for it to count as the subject's. */
+        private const val PATCH_SHARE = 0.5f
+        /** A change must be this many times the picture's typical grain. */
+        private const val GRAIN_FACTOR = 3f
+        /** Background kept this far (share of the short side) from the subject when measuring exposure. */
+        private const val BACKGROUND_CLEARANCE = 0.08f
+        private const val BACKGROUND_SAMPLES = 800
+        private const val MIN_BACKGROUND_SAMPLES = 50
+        private const val MIN_GAIN = 0.5f
+        private const val MAX_GAIN = 2f
+        /** Frames the last answer is held when the subject can't be matched, before showing the sharp picture. */
+        private const val LOST_HOLD_FRAMES = 3
+        /** Extra sharp margin per held frame (share of the short side), as the subject may be moving. */
+        private const val HOLD_GROW = 0.012f
 
         /** Brightness (0 to 1) of ARGB [pixels], as the tracker compares frames. */
         fun luma(pixels: IntArray, count: Int = pixels.size): FloatArray = FloatArray(count) { i ->

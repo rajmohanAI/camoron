@@ -54,6 +54,53 @@ class PortraitTrackerTest {
     }
 
     @Test
+    fun `auto exposure brightening the picture doesn't leave the background sharp`() {
+        // Dec 2026: as auto exposure settled, the whole frame read as changed and a wide patch of
+        // background around a still subject stayed sharp.
+        val truth = PortraitMotionCheck.subject(w, h, 60f, 80f)
+        val luma = PortraitMotionCheck.frame(w, h, truth, 60f, 80f)
+        val tracker = PortraitTracker()
+        tracker.setSubject(truth, luma, w, h)
+        val brighter = FloatArray(luma.size) { (luma[it] * 1.15f).coerceAtMost(1f) }
+        val mask = tracker.follow(brighter, w, h)!!
+        assertThat(tracker.offset).isEqualTo(0 to 0)
+        assertThat(PortraitMotionCheck.cropped(truth, mask)).isEqualTo(0f)
+        assertThat(PortraitMotionCheck.sharpBackground(truth, mask)).isLessThan(0.03f)
+    }
+
+    @Test
+    fun `a real viewfinder's grain, exposure swings and shaking hand keep a tight edge`() {
+        val still = PortraitMotionCheck.run(frames = 40, speed = 0f, noise = 0.03f, shake = 2f, exposure = 0.15f)
+        println("still, real: $still")
+        assertThat(still.croppedTracked).isLessThan(0.01f)
+        assertThat(still.lostFrames).isEqualTo(0)
+        assertThat(still.sharpBackground).isLessThan(0.04f)
+        val moving = PortraitMotionCheck.run(frames = 60, speed = 4f, noise = 0.03f, shake = 2f, exposure = 0.15f)
+        println("moving, real: $moving")
+        assertThat(moving.croppedTracked).isLessThan(0.02f)
+        assertThat(moving.lostFrames).isEqualTo(0)
+        assertThat(moving.sharpBackground).isLessThan(0.1f)
+    }
+
+    @Test
+    fun `one unmatched frame holds the blur instead of blinking it off`() {
+        val truth = PortraitMotionCheck.subject(w, h, 60f, 80f)
+        val luma = PortraitMotionCheck.frame(w, h, truth, 60f, 80f)
+        val tracker = PortraitTracker()
+        tracker.setSubject(truth, luma, w, h)
+        assertThat(tracker.follow(luma, w, h)).isNotNull()
+        val other = FloatArray(w * h) { if ((it / 7 + it % w / 5) % 2 == 0) 0.05f else 0.95f }
+        // A glitch: the last mask is held, a little wider, never narrower.
+        val held = tracker.follow(other, w, h)!!
+        assertThat(PortraitMotionCheck.cropped(truth, held)).isEqualTo(0f)
+        // Back to normal straight after.
+        assertThat(tracker.follow(luma, w, h)).isNotNull()
+        // A lasting change is let go after a few frames.
+        val answers = (0 until 6).map { tracker.follow(other, w, h) }
+        assertThat(answers.last()).isNull()
+    }
+
+    @Test
     fun `nothing to follow without a subject, or once cleared`() {
         val tracker = PortraitTracker()
         val luma = FloatArray(w * h)
@@ -78,6 +125,7 @@ class PortraitTrackerTest {
         val tracker = PortraitTracker()
         tracker.setSubject(truth, PortraitMotionCheck.frame(w, h, truth, 60f, 80f), w, h)
         val other = FloatArray(w * h) { if ((it / 7 + it % w / 5) % 2 == 0) 0.05f else 0.95f }
+        // Nothing shown yet to hold, so straight to the sharp picture.
         assertThat(tracker.follow(other, w, h)).isNull()
     }
 

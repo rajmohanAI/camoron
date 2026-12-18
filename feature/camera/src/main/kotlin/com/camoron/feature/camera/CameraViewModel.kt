@@ -978,8 +978,8 @@ class CameraViewModel @Inject constructor(
 
     /**
      * Portrait's live viewfinder blur, driven by the viewfinder: [LivePortrait.findSubject] runs
-     * the models on a frame whenever they are free, and [LivePortrait.render] blurs every frame
-     * around the subject as it is now, at the aperture the slider shows.
+     * the models on a frame every so often ([LivePortrait.findGapMs]), and [LivePortrait.render]
+     * blurs every frame around the subject as it is now, at the aperture the slider shows.
      */
     val livePortrait: LivePortrait = object : LivePortrait {
         override suspend fun findSubject(pixels: IntArray, width: Int, height: Int) {
@@ -990,12 +990,16 @@ class CameraViewModel @Inject constructor(
             // Portrait closed while the models worked: leave the tracker cleared.
             currentCoroutineContext().ensureActive()
             portraitCounters.found(System.nanoTime() - started, mask != null)
+            portraitFoundFocus = focus
             // A tap on another subject while the models worked: this mask is for the old one.
             if (focus != _uiState.value.portraitFocus) return
             if (mask == null) {
-                portraitTracker.clear()
+                // One miss (a blink, a turn of the head) keeps following the last subject; only
+                // when the models keep finding nobody does the blur go.
+                if (++portraitMisses >= PORTRAIT_MISSES_TO_CLEAR) portraitTracker.clear()
                 return
             }
+            portraitMisses = 0
             withContext(Dispatchers.Default) {
                 portraitTracker.setSubject(mask, PortraitTracker.luma(pixels, width * height), width, height)
             }
@@ -1014,8 +1018,27 @@ class CameraViewModel @Inject constructor(
             return overlay
         }
 
-        override fun stop() = portraitTracker.clear()
+        override fun findGapMs(): Long = when {
+            _uiState.value.isCapturing -> PORTRAIT_FIND_GAP_CAPTURING_MS
+            // A tap on another subject: look for it straight away.
+            _uiState.value.portraitFocus != portraitFoundFocus -> 0L
+            portraitTracker.motion >= PORTRAIT_MOVING_PX -> PORTRAIT_FIND_GAP_MOVING_MS
+            else -> PORTRAIT_FIND_GAP_STILL_MS
+        }
+
+        override fun stop() {
+            portraitMisses = 0
+            portraitTracker.clear()
+        }
     }
+
+    /** Looks in a row in which the models found nobody; see [livePortrait]. */
+    @Volatile
+    private var portraitMisses = 0
+
+    /** The tap the latest look for the live subject was made for. */
+    @Volatile
+    private var portraitFoundFocus: ImagePoint? = null
 
     /** How the live Portrait blur has been doing since Portrait was opened; for the tester's report. */
     fun portraitStats(): PortraitLiveStats = portraitCounters.snapshot()
@@ -1717,6 +1740,17 @@ class CameraViewModel @Inject constructor(
         const val PLACE_REFRESH_METRES = 50.0
         const val GEO_REFRESH_MS = 5_000L
         const val GEO_RETRY_MS = 1_000L
+        /**
+         * Pauses between the models' looks for Portrait's live subject. Before Dec 2026 they ran
+         * back to back, which kept every core busy, slowed the viewfinder and the shot, and
+         * warmed the phone; the tracker keeps the blur on the subject in between.
+         */
+        const val PORTRAIT_FIND_GAP_MOVING_MS = 120L
+        const val PORTRAIT_FIND_GAP_STILL_MS = 450L
+        const val PORTRAIT_FIND_GAP_CAPTURING_MS = 250L
+        /** Subject speed (working pixels a frame) above which it counts as moving. */
+        const val PORTRAIT_MOVING_PX = 1.5f
+        const val PORTRAIT_MISSES_TO_CLEAR = 2
     }
 }
 

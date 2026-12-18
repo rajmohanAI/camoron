@@ -547,6 +547,8 @@ private fun CameraPreview(
         try {
             coroutineScope {
                 var finding: Job? = null
+                // When the models last finished looking for the subject; see [LivePortrait.findGapMs].
+                var foundAt = 0L
                 var shown = false
                 fun show(visible: Boolean) {
                     if (visible == shown) return
@@ -559,11 +561,14 @@ private fun CameraPreview(
                     val live = portraitRun
                     if (frame != null && live != null) {
                         val (pixels, w, h) = frame
-                        // The models look for the subject whenever they're free, on their own
-                        // copy; meanwhile every frame is blurred around the subject as it moves.
-                        if (finding?.isActive != true) {
+                        // The models look for the subject every so often, on their own copy;
+                        // meanwhile every frame is blurred around the subject as it moves.
+                        if (finding?.isActive != true && System.nanoTime() - foundAt >= live.findGapMs() * 1_000_000) {
                             val copy = pixels.copyOf()
-                            finding = launch { live.findSubject(copy, w, h) }
+                            finding = launch {
+                                live.findSubject(copy, w, h)
+                                foundAt = System.nanoTime()
+                            }
                         }
                         val result = live.render(pixels, w, h)
                         if (result != null) {

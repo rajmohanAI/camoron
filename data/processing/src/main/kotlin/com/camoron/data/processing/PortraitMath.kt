@@ -2,6 +2,7 @@ package com.camoron.data.processing
 
 import com.camoron.domain.model.ImagePoint
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -90,6 +91,78 @@ internal object PortraitMath {
             val sum = repeatBlur(FloatArray(w * h) { plane[it] * weight[it] }, w, h, radius)
             FloatArray(w * h) { i -> if (total[i] > MIN_WEIGHT) sum[i] / total[i] else plane[i] }
         }
+    }
+
+    /**
+     * Portrait's live overlay for one viewfinder frame: [pixels] ([w]×[h] ARGB) come back with the
+     * background blurred by [radius] and the subject ([mask], 1 sharp) left transparent, so the
+     * sharp preview shows through. The blur is worked out at half size, which a blurred background
+     * doesn't show and which makes it about four times quicker; the subject's outline still comes
+     * from the full-size [mask], so the edge is as close as before.
+     */
+    fun liveOverlay(pixels: IntArray, w: Int, h: Int, mask: FloatArray, radius: Int): IntArray {
+        val hw = (w + 1) / 2
+        val hh = (h + 1) / 2
+        val small = hw * hh
+        val planes = Array(3) { FloatArray(small) }
+        // Half-size subject: a cell counts as the subject if any of its pixels does, so the
+        // subject's colours never spread into the blurred background.
+        val subject = FloatArray(small)
+        for (y in 0 until hh) for (x in 0 until hw) {
+            var r = 0f
+            var g = 0f
+            var b = 0f
+            var m = 0f
+            var count = 0
+            for (dy in 0..1) {
+                val sy = 2 * y + dy
+                if (sy >= h) continue
+                for (dx in 0..1) {
+                    val sx = 2 * x + dx
+                    if (sx >= w) continue
+                    val c = pixels[sy * w + sx]
+                    r += LINEAR_TABLE[(c shr 16) and 0xFF]
+                    g += LINEAR_TABLE[(c shr 8) and 0xFF]
+                    b += LINEAR_TABLE[c and 0xFF]
+                    m = max(m, mask[sy * w + sx])
+                    count++
+                }
+            }
+            val j = y * hw + x
+            planes[0][j] = r / count
+            planes[1][j] = g / count
+            planes[2][j] = b / count
+            subject[j] = m.coerceIn(0f, 1f)
+        }
+        val blurred = blurBackground(planes, subject, hw, hh, max(1, (radius + 1) / 2))
+        val out = IntArray(w * h)
+        for (y in 0 until h) {
+            // Centre of this pixel on the half-size grid, edges clamped.
+            val fy = ((y + 0.5f) / 2f - 0.5f).coerceIn(0f, (hh - 1).toFloat())
+            val y0 = fy.toInt()
+            val y1 = min(y0 + 1, hh - 1)
+            val ty = fy - y0
+            for (x in 0 until w) {
+                val i = y * w + x
+                val alpha = ((1f - mask[i].coerceIn(0f, 1f)) * 255f + 0.5f).toInt()
+                if (alpha == 0) continue
+                val fx = ((x + 0.5f) / 2f - 0.5f).coerceIn(0f, (hw - 1).toFloat())
+                val x0 = fx.toInt()
+                val x1 = min(x0 + 1, hw - 1)
+                val tx = fx - x0
+                val a = y0 * hw + x0
+                val bq = y0 * hw + x1
+                val c = y1 * hw + x0
+                val d = y1 * hw + x1
+                fun sample(p: FloatArray): Int {
+                    val top = p[a] + (p[bq] - p[a]) * tx
+                    val bottom = p[c] + (p[d] - p[c]) * tx
+                    return toSrgbFast(top + (bottom - top) * ty)
+                }
+                out[i] = (alpha shl 24) or (sample(blurred[0]) shl 16) or (sample(blurred[1]) shl 8) or sample(blurred[2])
+            }
+        }
+        return out
     }
 
     /** Three box blurs of radius r/√3 each come close to a smooth, round lens blur of radius r. */

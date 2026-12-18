@@ -104,8 +104,10 @@ class CameraViewModelTest {
         }
         val previewStrengths = mutableListOf<Float>()
         val subjectFocus = mutableListOf<com.camoron.domain.model.ImagePoint?>()
+        var nobodyInView = false
         override suspend fun portraitSubject(pixels: IntArray, width: Int, height: Int, focus: com.camoron.domain.model.ImagePoint?): FloatArray? {
             subjectFocus += focus
+            if (nobodyInView) return null
             // The left half of the frame is the subject.
             return FloatArray(width * height) { if (it % width < width / 2) 1f else 0f }
         }
@@ -453,6 +455,34 @@ class CameraViewModelTest {
         assertThat(stats.frames).isEqualTo(3)
         assertThat(stats.blurred).isEqualTo(2)
         assertThat(stats.found).isEqualTo(1)
+    }
+
+    @Test
+    fun `the live subject is looked for now and then, at once after a tap`() = runTest {
+        val vm = viewModel()
+        vm.setMode(CaptureMode.PORTRAIT)
+        val frame = IntArray(8 * 8) { if (it % 8 < 4) 0xFF202020.toInt() else 0xFFC0C0C0.toInt() }
+        vm.livePortrait.findSubject(frame, 8, 8)
+        vm.livePortrait.render(frame, 8, 8)
+        // A still subject: the models rest between looks rather than running back to back.
+        assertThat(vm.livePortrait.findGapMs()).isAtLeast(300L)
+        vm.focusAt(0.7f, 0.5f)
+        assertThat(vm.livePortrait.findGapMs()).isEqualTo(0L)
+        vm.livePortrait.findSubject(frame, 8, 8)
+        assertThat(vm.livePortrait.findGapMs()).isAtLeast(300L)
+    }
+
+    @Test
+    fun `one look that finds nobody keeps the blur on the subject`() = runTest {
+        val vm = viewModel()
+        vm.setMode(CaptureMode.PORTRAIT)
+        val frame = IntArray(8 * 8) { if (it % 8 < 4) 0xFF202020.toInt() else 0xFFC0C0C0.toInt() }
+        vm.livePortrait.findSubject(frame, 8, 8)
+        processor.nobodyInView = true
+        vm.livePortrait.findSubject(frame, 8, 8)
+        assertThat(vm.livePortrait.render(frame, 8, 8)).isNotNull()
+        vm.livePortrait.findSubject(frame, 8, 8)
+        assertThat(vm.livePortrait.render(frame, 8, 8)).isNull()
     }
 
     @Test

@@ -15,6 +15,14 @@ interface LivePortrait {
      */
     suspend fun render(pixels: IntArray, width: Int, height: Int): IntArray?
 
+    /**
+     * How long to wait after a [findSubject] before the next, asked on every frame: none once the
+     * user taps another subject, short while the subject moves, long while it holds still (the
+     * tracker keeps the blur on it in between), and a pause while a photo is being taken, so the
+     * models never compete with the shot or keep the phone busy for nothing.
+     */
+    fun findGapMs(): Long
+
     /** Portrait closed or the picture went away: forget the subject. */
     fun stop()
 }

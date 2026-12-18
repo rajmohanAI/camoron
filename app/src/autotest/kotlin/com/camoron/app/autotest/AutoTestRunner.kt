@@ -365,7 +365,8 @@ class AutoTestRunner(
         val s = vm.portraitStats()
         if (s.frames == 0) return Triple(StepStatus.FAIL, "The live blur didn't run", null)
         val speed = "%.0f fps, %.0f ms a frame".format(java.util.Locale.US, s.fps, s.avgRenderMs)
-        val finding = "subject found in ${s.found} of ${s.finds} looks, %.0f ms each".format(java.util.Locale.US, s.avgFindMs)
+        val looksPerSecond = s.finds * 1000f / PORTRAIT_WATCH_MS
+        val finding = "subject found in ${s.found} of ${s.finds} looks (%.1f a second), %.0f ms each".format(java.util.Locale.US, looksPerSecond, s.avgFindMs)
         return when {
             s.found == 0 -> Triple(StepStatus.INFO, "Nobody in view, so nothing to keep sharp ($speed; ${s.finds} looks, %.0f ms each). Stand in front of the phone for a full check".format(java.util.Locale.US, s.avgFindMs), null)
             s.fps < PORTRAIT_MIN_FPS -> Triple(StepStatus.FAIL, "Too slow to follow a moving subject: $speed; $finding", null)
@@ -376,17 +377,26 @@ class AutoTestRunner(
 
     /**
      * Portrait's moving-subject check, run on this phone's processor: a made-up subject crosses
-     * the frame while its masks arrive late, as on a real phone. Fails if the blur would cut into
-     * the subject, as in Raja's sample from Dec 2026, or if following it is too slow.
+     * the frame while its masks arrive late, as on a real phone, first on a clean picture and then
+     * as a real viewfinder shows it (grain, auto exposure swinging, a shaking hand). Fails if the
+     * blur would cut into the subject, as in Raja's sample from Dec 2026, if it would leave a wide
+     * sharp patch of background around it (the Dec 2026 regression), or if following is too slow.
      */
     private suspend fun portraitMotion(): Triple<StepStatus, String, String?> {
-        val r = withContext(kotlinx.coroutines.Dispatchers.Default) { PortraitMotionCheck.run() }
-        val summary = "%.1f%% of the subject blurred at worst (%.1f%% without following), %.0f%% of the background left sharp around it, %.1f ms a frame, %d of %d frames lost".format(
+        val (clean, real) = withContext(kotlinx.coroutines.Dispatchers.Default) {
+            PortraitMotionCheck.run() to PortraitMotionCheck.run(noise = 0.03f, shake = 2f, exposure = 0.15f)
+        }
+        fun describe(r: PortraitMotionCheck.Result) = "%.1f%% of the subject blurred at worst (%.1f%% without following), %.0f%% of the background left sharp around it, %.1f ms a frame, %d of %d frames lost".format(
             java.util.Locale.US, r.croppedTracked * 100, r.croppedStale * 100, r.sharpBackground * 100, r.trackMs, r.lostFrames, r.frames,
         )
+        val summary = "clean: ${describe(clean)}; real viewfinder: ${describe(real)}"
         return when {
-            r.croppedTracked > PORTRAIT_MAX_CROPPED || r.lostFrames > 0 -> Triple(StepStatus.FAIL, "Cut into the moving subject: $summary", null)
-            r.trackMs > PORTRAIT_MAX_TRACK_MS -> Triple(StepStatus.FAIL, "Kept the subject sharp but too slowly: $summary", null)
+            listOf(clean, real).any { it.croppedTracked > PORTRAIT_MAX_CROPPED || it.lostFrames > 0 } ->
+                Triple(StepStatus.FAIL, "Cut into the moving subject: $summary", null)
+            real.sharpBackground > PORTRAIT_MAX_SHARP_BACKGROUND ->
+                Triple(StepStatus.FAIL, "Left too much background sharp around the subject: $summary", null)
+            maxOf(clean.trackMs, real.trackMs) > PORTRAIT_MAX_TRACK_MS ->
+                Triple(StepStatus.FAIL, "Kept the subject sharp but too slowly: $summary", null)
             else -> Triple(StepStatus.PASS, "Moving subject kept sharp: $summary", null)
         }
     }
@@ -656,6 +666,8 @@ class AutoTestRunner(
         const val PORTRAIT_MIN_FPS = 12f
         const val PORTRAIT_GOOD_FPS = 20f
         const val PORTRAIT_MAX_CROPPED = 0.02f
+        /** Share of the background a moving subject may leave sharp around it on a real viewfinder. */
+        const val PORTRAIT_MAX_SHARP_BACKGROUND = 0.12f
         const val PORTRAIT_MAX_TRACK_MS = 12f
         const val MAX_CYCLES = 5
         const val ESTIMATED_STEPS_PER_SIDE = 20
