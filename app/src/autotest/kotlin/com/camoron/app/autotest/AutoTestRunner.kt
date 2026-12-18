@@ -140,7 +140,10 @@ class AutoTestRunner(
                     awaitPreview(OPEN_TIMEOUT_MS)
                     delay(SETTLE_MS)
                     cameraNote = describeCamera()
-                    val outcome = when (step.action) {
+                    val outcome = if (step.mode == CaptureMode.SLOW_MOTION && state.mode != CaptureMode.SLOW_MOTION) {
+                        // The phone lists high-speed video but refused it, so Camoron hid Slow motion.
+                        Triple(StepStatus.SKIPPED, "The phone refused high-speed video, so Slow motion is now hidden", null)
+                    } else when (step.action) {
                         TestAction.PHOTO -> takePhoto(step)
                         TestAction.VIDEO -> recordVideo(step)
                         TestAction.PANORAMA -> sweepPanorama()
