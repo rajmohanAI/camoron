@@ -7,6 +7,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    alias(libs.plugins.aboutlibraries)
 }
 
 android {
@@ -80,6 +81,16 @@ android {
     androidResources {
         noCompress += listOf("tflite", "task")
     }
+}
+
+// Settings > Open-source notices reads res/raw/aboutlibraries.json, which this plugin writes at build
+// time from every library the app depends on, plus the AI models and data in config/aboutlibraries
+// (they ship as files, so no build tool can find them).
+aboutLibraries {
+    configPath = rootProject.file("config/aboutlibraries").absolutePath
+    // The screen shows names, versions, websites and licences only.
+    excludeFields = arrayOf("developers", "funding", "scm", "organization")
+    prettyPrint = false
 }
 
 kotlin {
