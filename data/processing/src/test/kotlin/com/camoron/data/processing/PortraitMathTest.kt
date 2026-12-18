@@ -127,4 +127,34 @@ class PortraitMathTest {
         assertThat(PortraitMath.toSrgbFast(-1f)).isEqualTo(0)
         assertThat(PortraitMath.toSrgbFast(2f)).isEqualTo(255)
     }
+
+    @Test
+    fun `the live overlay blurs the background at half size and leaves the subject clear`() {
+        val w = 41
+        val h = 30
+        // Left half a flat grey, right half white; the subject is a block in the middle.
+        val pixels = IntArray(w * h) { if (it % w < 20) 0xFF808080.toInt() else 0xFFFFFFFF.toInt() }
+        val mask = FloatArray(w * h) { i -> if (i % w in 16..24 && i / w in 10..19) 1f else 0f }
+        val overlay = PortraitMath.liveOverlay(pixels, w, h, mask, radius = 4)
+        assertThat(overlay).hasLength(w * h)
+        // The subject is left fully transparent, the background fully covered.
+        assertThat(overlay[15 * w + 20] ushr 24).isEqualTo(0)
+        assertThat(overlay[2 * w + 2] ushr 24).isEqualTo(255)
+        // Flat background far from any edge keeps its colour, and the far side keeps white.
+        assertThat((overlay[2 * w + 2] shr 16) and 0xFF).isWithin(2).of(0x80)
+        assertThat(overlay[2 * w + 39] and 0xFFFFFF).isEqualTo(0xFFFFFF)
+        // Across the grey/white edge the background is softened.
+        val across = (overlay[2 * w + 20] shr 16) and 0xFF
+        assertThat(across).isGreaterThan(0x88)
+        assertThat(across).isLessThan(0xF8)
+    }
+
+    @Test
+    fun `the live overlay copes with tiny and odd sized frames`() {
+        for ((w, h) in listOf(1 to 1, 1 to 5, 3 to 2, 8 to 8)) {
+            val overlay = PortraitMath.liveOverlay(IntArray(w * h) { 0xFF336699.toInt() }, w, h, FloatArray(w * h), radius = 3)
+            assertThat(overlay).hasLength(w * h)
+            assertThat(overlay.all { it ushr 24 == 255 }).isTrue()
+        }
+    }
 }

@@ -1,5 +1,6 @@
 package com.camoron.domain.portrait
 
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.sin
 
@@ -28,9 +29,23 @@ object PortraitMotionCheck {
     /**
      * Moves the subject [speed] pixels per frame (on a [w]×[h] frame, about the viewfinder's
      * working size) for [frames] frames; each mask is [lag] frames old when it arrives, and a new
-     * one comes every [every] frames.
+     * one comes every [every] frames. A real viewfinder is never clean: [noise] adds sensor grain
+     * (brightness, 0 to 1, as in dim light), [exposure] swings the brightness by up to that share
+     * as auto exposure settles, and [shake] moves the
+     * phone in the hand by up to that many pixels, the background less than the subject (it is
+     * further away).
      */
-    fun run(w: Int = 270, h: Int = 480, frames: Int = 60, speed: Float = 4f, lag: Int = 4, every: Int = 3): Result {
+    fun run(
+        w: Int = 270,
+        h: Int = 480,
+        frames: Int = 60,
+        speed: Float = 4f,
+        lag: Int = 4,
+        every: Int = 3,
+        noise: Float = 0f,
+        shake: Float = 0f,
+        exposure: Float = 0f,
+    ): Result {
         val tracker = PortraitTracker()
         var worstTracked = 0f
         var worstStale = 0f
@@ -47,8 +62,12 @@ object PortraitMotionCheck {
             val cx = w * 0.25f + if (travel <= span) travel else 2 * span - travel
             // A little up-and-down too, as a head moves.
             val cy = h * 0.42f + sin(t * 0.25f) * speed * 1.5f
-            val truth = subject(w, h, cx, cy)
-            val luma = frame(w, h, truth, cx, cy)
+            // A hand's tremor: a slow wobble, the far background moving half as much.
+            val sx = shake * sin(t * 0.9f)
+            val sy = shake * sin(t * 0.7f + 1f)
+            val truth = subject(w, h, cx + sx, cy + sy)
+            val luma = frame(w, h, truth, cx + sx, cy + sy, sx * 0.5f, sy * 0.5f)
+            if (noise > 0f || exposure > 0f) grain(luma, noise, t, exposure)
             masks.addLast(truth to luma)
             if (masks.size > lag + 1) masks.removeFirst()
             if (t - lastMaskFrame >= every && masks.size > lag) {
@@ -123,7 +142,7 @@ object PortraitMotionCheck {
      * The frame's brightness: a fixed, busy background (stripes and blocks, like a room) behind a
      * textured subject whose texture moves with it.
      */
-    fun frame(w: Int, h: Int, truth: FloatArray, cx: Float, cy: Float): FloatArray = FloatArray(w * h) { i ->
+    fun frame(w: Int, h: Int, truth: FloatArray, cx: Float, cy: Float, bx: Float = 0f, by: Float = 0f): FloatArray = FloatArray(w * h) { i ->
         val x = i % w
         val y = i / w
         if (truth[i] >= 0.5f) {
@@ -131,8 +150,27 @@ object PortraitMotionCheck {
             val v = y - cy
             0.25f + 0.12f * sin(u * 0.35f) * sin(v * 0.27f) + 0.08f * sin((u + v) * 0.11f)
         } else {
-            val block = ((x / 23) + (y / 31)) % 3 * 0.12f
-            0.55f + block + 0.1f * sin(x * 0.21f) * sin(y * 0.17f)
+            // The background, moved by ([bx], [by]) as the phone shakes.
+            val px = x - bx
+            val py = y - by
+            val block = ((floor(px / 23).toInt() + floor(py / 31).toInt()) % 3 + 3) % 3 * 0.12f
+            0.55f + block + 0.1f * sin(px * 0.21f) * sin(py * 0.17f)
+        }
+    }
+
+    /**
+     * Sensor grain of about [amount] (0 to 1) and a slight exposure drift, as a phone's viewfinder
+     * shows in ordinary indoor light; repeatable for frame [t].
+     */
+    fun grain(luma: FloatArray, amount: Float, t: Int, drift: Float = 0.02f) {
+        var seed = 0x9E3779B9L * (t + 1)
+        val exposure = 1f + drift * sin(t * 0.4f)
+        for (i in luma.indices) {
+            seed = (seed * 6364136223846793005L + 1442695040888963407L)
+            // Sum of two uniforms: roughly bell-shaped grain in -amount..amount.
+            val a = ((seed ushr 40) and 0xFFFF) / 65535f
+            val b = ((seed ushr 20) and 0xFFFF) / 65535f
+            luma[i] = (luma[i] * exposure + (a + b - 1f) * amount).coerceIn(0f, 1f)
         }
     }
 }
