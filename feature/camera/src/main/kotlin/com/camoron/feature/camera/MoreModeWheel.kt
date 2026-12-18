@@ -11,6 +11,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import com.camoron.core.designsystem.PlusLockBadge
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -73,7 +75,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 /** One slot on the wheel: a More mode, or a tool such as the QR scanner. */
-private class WheelEntry(val label: Int, val icon: ImageVector, val mode: CaptureMode?, val onPick: () -> Unit)
+private class WheelEntry(val label: Int, val icon: ImageVector, val mode: CaptureMode?, val locked: Boolean = false, val onPick: () -> Unit)
 
 /** Hub and icon ring as fractions of the wheel's radius. */
 private const val HUB = 0.36f
@@ -95,9 +97,12 @@ internal fun MoreModeWheel(
     onDismiss: () -> Unit,
     tools: List<MoreTool> = emptyList(),
     available: Set<CaptureMode> = CaptureMode.entries.toSet(),
+    /** Modes that need Camoron Plus now the trial is over; they show a lock. */
+    locked: Set<CaptureMode> = emptySet(),
 ) {
-    val entries = MoreWheel.modes(available).map { mode -> WheelEntry(modeLabel(mode), modeIcon(mode), mode) { onSelect(mode) } } +
-        tools.map { WheelEntry(it.label, it.icon, null, it.onClick) }
+    val entries = MoreWheel.modes(available).map { mode ->
+        WheelEntry(modeLabel(mode), modeIcon(mode), mode, locked = mode in locked) { onSelect(mode) }
+    } + tools.map { WheelEntry(it.label, it.icon, null, onPick = it.onClick) }
     val count = entries.size
     val step = MoreWheel.step(count)
     val start = entries.indexOfFirst { it.mode == selected }.coerceAtLeast(0)
@@ -304,15 +309,22 @@ private fun WheelItem(entry: WheelEntry, focused: Boolean, current: Boolean, mod
             Icon(entry.icon, contentDescription = null, tint = tint, modifier = Modifier.size(if (focused) 26.dp else 22.dp))
         }
         // The hub names the entry in the slot, so its own label steps aside.
-        Text(
-            stringResource(entry.label),
-            color = if (current) Glass.Accent else Color.White.copy(alpha = 0.85f),
-            fontSize = 11.sp,
-            modifier = Modifier.graphicsLayer { alpha = if (focused) 0f else 1f },
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            Modifier.graphicsLayer { alpha = if (focused) 0f else 1f },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                stringResource(entry.label),
+                color = if (current) Glass.Accent else Color.White.copy(alpha = 0.85f),
+                fontSize = 11.sp,
+                modifier = Modifier.weight(1f, fill = false),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (entry.locked) PlusLockBadge(size = 10.dp)
+        }
     }
 }
 

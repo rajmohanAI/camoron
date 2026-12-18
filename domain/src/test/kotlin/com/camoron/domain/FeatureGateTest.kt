@@ -10,13 +10,13 @@ class FeatureGateTest {
     private val gate = FeatureGate()
 
     @Test
-    fun `pro and trial unlock every feature`() {
-        Feature.entries.forEach { assertThat(gate.isEnabled(it, Entitlement.Pro)).isTrue() }
+    fun `plus and trial unlock every feature`() {
+        Feature.entries.forEach { assertThat(gate.isEnabled(it, Entitlement.Plus)).isTrue() }
     }
 
     @Test
-    fun `basic keeps distortion correction, noise reduction, saving, night, basic looks and 1080p video`() {
-        val enabled = Feature.entries.filter { gate.isEnabled(it, Entitlement.Basic) }
+    fun `free keeps distortion correction, noise reduction, saving, night, basic looks and 1080p video`() {
+        val enabled = Feature.entries.filter { gate.isEnabled(it, Entitlement.Free) }
         assertThat(enabled).containsExactly(
             Feature.LENS_DISTORTION_CORRECTION,
             Feature.CLASSICAL_NOISE_REDUCTION,

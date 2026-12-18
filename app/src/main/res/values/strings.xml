@@ -10,6 +10,7 @@
     <string name="optimise_failed_title">Could not optimise this photo</string>
     <string name="optimise_nothing">No photo to optimise</string>
     <string name="optimise_needs_setup">Open Camoron once to finish setting up, then share the photo again</string>
+    <string name="optimise_needs_plus">Your free trial has ended. Optimise is part of Camoron Plus.</string>
     <plurals name="optimise_started">
         <item quantity="one">Optimising your photo. The new copy will appear in Pictures/Camoron.</item>
         <item quantity="other">Optimising %d photos. The new copies will appear in Pictures/Camoron.</item>
