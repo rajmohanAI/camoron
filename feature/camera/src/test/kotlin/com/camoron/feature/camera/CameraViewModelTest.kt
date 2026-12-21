@@ -448,9 +448,12 @@ class CameraViewModelTest {
         vm.livePortrait.findSubject(frame, 8, 8)
         assertThat(vm.livePortrait.render(frame, 8, 8)).hasLength(64)
         vm.livePortrait.render(frame, 8, 8)
-        // The first blurred frame is f/1.8; after that it only ever glides, never jumps.
-        assertThat(processor.previewStrengths.first()).isEqualTo(1f)
-        assertThat(processor.previewStrengths.last()).isWithin(0.5f).of(1f)
+        // From the usual f/1.8 the blur glides towards f/1.4 (the subject fills half the frame),
+        // never past it and never back.
+        val strengths = processor.previewStrengths
+        assertThat(strengths).hasSize(2)
+        assertThat(strengths).isInOrder()
+        strengths.forEach { assertThat(it).isIn(com.google.common.collect.Range.closed(1f, 1.8f / 1.4f + 0.001f)) }
         val stats = vm.portraitStats()
         assertThat(stats.frames).isEqualTo(3)
         assertThat(stats.blurred).isEqualTo(2)
