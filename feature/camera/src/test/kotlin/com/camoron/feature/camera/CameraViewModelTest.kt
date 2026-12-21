@@ -560,7 +560,7 @@ class CameraViewModelTest {
     }
 
     @Test
-    fun `portrait has no slider: it picks the blur itself, and the camera stays automatic`() = runTest {
+    fun `portrait has no slider, picks the blur itself and keeps the camera automatic`() = runTest {
         val vm = viewModel()
         vm.onSurfaceReady(Target(1440, 1080))
         vm.setMode(CaptureMode.PORTRAIT)
