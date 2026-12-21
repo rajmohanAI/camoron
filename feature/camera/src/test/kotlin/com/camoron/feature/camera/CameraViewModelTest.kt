@@ -439,18 +439,21 @@ class CameraViewModelTest {
     }
 
     @Test
-    fun `the portrait preview blurs as much as the aperture slider says`() = runTest {
+    fun `the portrait preview starts at the usual blur and eases from there`() = runTest {
         val vm = viewModel()
         vm.setMode(CaptureMode.PORTRAIT)
         val frame = IntArray(8 * 8) { if (it % 8 < 4) 0xFF202020.toInt() else 0xFFC0C0C0.toInt() }
         // Nothing is blurred before the subject has been found.
         assertThat(vm.livePortrait.render(frame, 8, 8)).isNull()
         vm.livePortrait.findSubject(frame, 8, 8)
-        vm.setPortraitAperture(1.8f)
         assertThat(vm.livePortrait.render(frame, 8, 8)).hasLength(64)
-        vm.setPortraitAperture(3.6f)
         vm.livePortrait.render(frame, 8, 8)
-        assertThat(processor.previewStrengths).containsExactly(1f, 0.5f).inOrder()
+        // From the usual f/1.8 the blur glides towards f/1.4 (the subject fills half the frame),
+        // never past it and never back.
+        val strengths = processor.previewStrengths
+        assertThat(strengths).hasSize(2)
+        assertThat(strengths).isInOrder()
+        strengths.forEach { assertThat(it).isIn(com.google.common.collect.Range.closed(1f, 1.8f / 1.4f + 0.001f)) }
         val stats = vm.portraitStats()
         assertThat(stats.frames).isEqualTo(3)
         assertThat(stats.blurred).isEqualTo(2)
@@ -560,22 +563,18 @@ class CameraViewModelTest {
     }
 
     @Test
-    fun `portrait's slider sets the background blur, and the camera stays automatic`() = runTest {
+    fun `portrait has no slider, picks the blur itself and keeps the camera automatic`() = runTest {
         val vm = viewModel()
         vm.onSurfaceReady(Target(1440, 1080))
         vm.setMode(CaptureMode.PORTRAIT)
-        assertThat(vm.uiState.value.showApertureControl).isTrue()
+        assertThat(vm.uiState.value.showLensExtras).isFalse()
         assertThat(vm.uiState.value.showExposureControl).isFalse()
         vm.onShutter()
         assertThat(processor.applied.last().portraitAperture).isEqualTo(PhotoAdjustments.DEFAULT_APERTURE)
-
-        vm.setPortraitAperture(1.0f)
-        vm.onShutter()
-        assertThat(processor.applied.last().portraitAperture).isEqualTo(1.0f)
         assertThat(controller.applied.last()).isEqualTo(ManualSettings.AUTO)
 
         vm.setMode(CaptureMode.PHOTO)
-        assertThat(vm.uiState.value.showApertureControl).isFalse()
+        assertThat(vm.uiState.value.showLensExtras).isTrue()
     }
 
     @Test
