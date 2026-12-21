@@ -58,7 +58,6 @@ sealed interface StepSetup {
 
     /** Turns the ISO and shutter dials end to end at finger speed, then settles; checks the camera keeps up. */
     data class DialSweep(val isoStops: List<Int>, val shutterStops: List<Long>, val settleIso: Int, val settleShutterNs: Long) : StepSetup
-    data class Aperture(val fNumber: Float) : StepSetup
     data object Uhd : StepSetup
     data class Timelapse(val speed: TimelapseSpeed) : StepSetup
 }
@@ -150,8 +149,8 @@ object AutoTestPlan {
                     if (back && camera?.offersMacro == true) add(mode, "-macro", "$name, Macro", setup = StepSetup.Macro)
                 }
                 CaptureMode.PORTRAIT -> {
-                    add(mode, "", "$name (f/1.8)")
-                    add(mode, "-f1", "$name, strongest blur (f/1.0)", setup = StepSetup.Aperture(1.0f))
+                    // No slider: the blur is picked from the subject's size in the frame.
+                    add(mode, "", "$name (automatic blur)")
                     add(mode, "-live", "$name live blur speed", TestAction.PORTRAIT_LIVE)
                     // The same on either camera: once is enough.
                     if (back) add(mode, "-motion", "$name blur on a moving subject (simulated)", TestAction.PORTRAIT_MOTION)

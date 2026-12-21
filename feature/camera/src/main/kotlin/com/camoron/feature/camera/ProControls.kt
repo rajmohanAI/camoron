@@ -14,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Exposure
 import androidx.compose.material3.Icon
@@ -46,12 +45,9 @@ import com.camoron.domain.model.Histogram
 import com.camoron.domain.model.LiveExposure
 import com.camoron.domain.model.ManualControl
 import com.camoron.domain.model.ManualSettings
-import com.camoron.domain.model.PhotoAdjustments
 import com.camoron.domain.model.ProPreset
 import com.camoron.domain.model.WhiteBalance
 import com.camoron.domain.model.WhiteBalancePreset
-import kotlin.math.ln
-import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** The Pro dials there are; one at a time is open, so the preview stays clear. */
@@ -264,46 +260,6 @@ internal fun ExposureControl(
             modifier = Modifier.width(44.dp),
         )
         TextButton(onClick = { onChange(0) }, enabled = steps != 0) { Text(stringResource(R.string.exposure_reset)) }
-    }
-}
-
-/**
- * Portrait's background blur: Less on the left, More on the right. Underneath it is still an
- * f-number (f/8 barely blurs, f/1.0 blurs the most), as the photo's blur is worked out from one,
- * but the phone's lens never changes, so the slider just says how much blur.
- * Tap the preview to choose what stays sharp.
- */
-@Composable
-internal fun ApertureControl(
-    aperture: Float,
-    onChange: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val description = stringResource(R.string.cd_background_blur)
-    val stops = PhotoAdjustments.APERTURES
-    val widest = stops.first()
-    val narrowest = stops.last()
-    // Evenly through the f-numbers' log scale and without steps, so it glides; 1 is the most blur.
-    val blur = 1f - (ln(aperture.coerceIn(widest, narrowest) / widest) / ln(narrowest / widest)).coerceIn(0f, 1f)
-    Column(modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Filled.BlurOn, contentDescription = null, modifier = Modifier.size(20.dp))
-            Text(description, style = MaterialTheme.typography.labelMedium)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.blur_less), style = MaterialTheme.typography.labelSmall)
-            Slider(
-                value = blur,
-                onValueChange = { onChange(widest * (narrowest / widest).pow(1f - it.coerceIn(0f, 1f))) },
-                modifier = Modifier.weight(1f).semantics { contentDescription = description },
-            )
-            Text(stringResource(R.string.blur_more), style = MaterialTheme.typography.labelSmall)
-        }
-        Text(
-            stringResource(R.string.portrait_tap_to_focus),
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(bottom = 6.dp),
-        )
     }
 }
 

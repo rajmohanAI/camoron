@@ -45,6 +45,7 @@ import com.camoron.domain.usecase.ObserveTrial
 import com.camoron.domain.model.VideoSpec
 import com.camoron.domain.model.WhiteBalance
 import com.camoron.domain.model.ZoomPreset
+import com.camoron.domain.portrait.PortraitAutoBlur
 import com.camoron.domain.portrait.PortraitTracker
 import com.camoron.domain.repository.CameraController
 import com.camoron.domain.repository.LocationProvider
@@ -169,8 +170,6 @@ data class CameraUiState(
     val rawEnabled: Boolean = false,
     /** Portrait's exposure compensation, in the camera's steps; auto exposure does the rest. */
     val portraitExposure: Int = 0,
-    /** Portrait's lens opening (f-number) for the background blur; smaller blurs more. */
-    val portraitAperture: Float = PhotoAdjustments.DEFAULT_APERTURE,
     /** Portrait: where the user last tapped the preview (0 to 1 across it), to keep that subject sharp. */
     val portraitFocus: ImagePoint? = null,
     /** Seconds left on the self-timer, or null when no countdown is running. */
@@ -264,8 +263,15 @@ data class CameraUiState(
     /** Pro has the full set of dials; the other modes keep exposure automatic. */
     val showExposureControl: Boolean get() = false
 
-    /** Portrait's slider sets how strongly the background is blurred. */
-    val showApertureControl: Boolean get() = mode == CaptureMode.PORTRAIT
+    /**
+     * The zoom buttons above the shutter. Portrait keeps it simple: up to three from 1x up and no
+     * slider, as its blur is set from what is in the frame ([PortraitAutoBlur]).
+     */
+    val shownZoomPresets: List<ZoomPreset>
+        get() = if (mode == CaptureMode.PORTRAIT) PortraitAutoBlur.zoomPresets(zoomPresets) else zoomPresets
+
+    /** Portrait shows only its zoom buttons (and the flash up top): no looks or macro. */
+    val showLensExtras: Boolean get() = mode != CaptureMode.PORTRAIT
 
     /** What the camera's exposure should be in the current mode. */
     val modeSettings: ManualSettings
@@ -866,6 +872,19 @@ class CameraViewModel @Inject constructor(
         }
         // Pro mode restores whatever the user dialled in, Portrait its exposure; the other modes are fully automatic.
         applySettings(_uiState.value.modeSettings)
+        if (mode == CaptureMode.PORTRAIT) portraitZoom()
+    }
+
+    /** Portrait opens on one of its own zoom buttons: back to 1x from the ultra-wide, a long zoom or macro. */
+    private fun portraitZoom() {
+        val state = _uiState.value
+        if (state.macro) {
+            toggleMacro()
+            return
+        }
+        val shown = state.shownZoomPresets
+        if (shown.isEmpty() || state.activePreset in shown) return
+        shown.firstOrNull { it.label == 1f }?.let(::selectZoomPreset)
     }
 
     /** In video the flash is a light that is on or off. */
@@ -975,9 +994,8 @@ class CameraViewModel @Inject constructor(
     fun setExposureCompensation(steps: Int) = updateSettings { it.copy(exposureCompensation = steps) }
     fun setWhiteBalance(wb: WhiteBalance) = updateSettings { it.copy(whiteBalance = wb) }
 
-    fun setPortraitAperture(aperture: Float) {
-        _uiState.update { it.copy(portraitAperture = aperture) }
-    }
+    /** Portrait's background blur, picked from how much of the frame the subject fills. */
+    private val portraitBlur = PortraitAutoBlur()
 
     /** Keeps the live blur on the subject between the models' masks; see [PortraitTracker]. */
     private val portraitTracker = PortraitTracker()
@@ -986,7 +1004,7 @@ class CameraViewModel @Inject constructor(
     /**
      * Portrait's live viewfinder blur, driven by the viewfinder: [LivePortrait.findSubject] runs
      * the models on a frame every so often ([LivePortrait.findGapMs]), and [LivePortrait.render]
-     * blurs every frame around the subject as it is now, at the aperture the slider shows.
+     * blurs every frame around the subject as it is now, as softly as [PortraitAutoBlur] picks.
      */
     val livePortrait: LivePortrait = object : LivePortrait {
         override suspend fun findSubject(pixels: IntArray, width: Int, height: Int) {
@@ -1007,6 +1025,7 @@ class CameraViewModel @Inject constructor(
                 return
             }
             portraitMisses = 0
+            portraitBlur.onSubject(mask, width * height)
             withContext(Dispatchers.Default) {
                 portraitTracker.setSubject(mask, PortraitTracker.luma(pixels, width * height), width, height)
             }
@@ -1017,7 +1036,7 @@ class CameraViewModel @Inject constructor(
             val mask = withContext(Dispatchers.Default) {
                 portraitTracker.follow(PortraitTracker.luma(pixels, width * height), width, height)
             }
-            val strength = PhotoAdjustments.DEFAULT_APERTURE / _uiState.value.portraitAperture
+            val strength = PhotoAdjustments.DEFAULT_APERTURE / portraitBlur.step(started)
             val overlay = mask?.let {
                 runCatching { captureAndSave.portraitOverlay(pixels, width, height, it, strength) }.getOrNull()
             }
@@ -1036,6 +1055,7 @@ class CameraViewModel @Inject constructor(
         override fun stop() {
             portraitMisses = 0
             portraitTracker.clear()
+            portraitBlur.reset()
         }
     }
 
@@ -1530,7 +1550,7 @@ class CameraViewModel @Inject constructor(
         enhance = state.cameraSettings.enhance,
         zoom = digitalZoom(state),
         portrait = state.mode == CaptureMode.PORTRAIT,
-        portraitAperture = state.portraitAperture,
+        portraitAperture = portraitBlur.aperture,
         // The front camera's preview is a mirror image of the photo it takes.
         portraitFocus = state.portraitFocus?.takeIf { state.mode == CaptureMode.PORTRAIT }?.let { tap ->
             if (state.selectedCamera?.lensFacing == LensFacing.FRONT) ImagePoint(1f - tap.x, tap.y) else tap

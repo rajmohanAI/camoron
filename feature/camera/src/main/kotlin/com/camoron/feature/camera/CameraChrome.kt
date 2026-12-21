@@ -377,13 +377,13 @@ internal fun LensRow(
     onLook: (ShotLook) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val presets = state.zoomPresets.takeIf { it.size > 1 }.orEmpty()
+    val presets = state.shownZoomPresets.takeIf { it.size > 1 }.orEmpty()
     val active = state.activePreset
     val haptics = rememberHaptics()
     var looksOpen by rememberSaveable { mutableStateOf(false) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         AnimatedVisibility(
-            visible = looksOpen,
+            visible = looksOpen && state.showLensExtras,
             enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
             exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
         ) {
@@ -397,16 +397,18 @@ internal fun LensRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlassIconButton(
-                icon = Icons.Filled.Palette,
-                description = stringResource(R.string.cd_looks),
-                active = looksOpen || state.cameraSettings.look != ShotLook.NORMAL,
-                role = Role.Button,
-            ) {
-                haptics.tick()
-                looksOpen = !looksOpen
+            if (state.showLensExtras) {
+                GlassIconButton(
+                    icon = Icons.Filled.Palette,
+                    description = stringResource(R.string.cd_looks),
+                    active = looksOpen || state.cameraSettings.look != ShotLook.NORMAL,
+                    role = Role.Button,
+                ) {
+                    haptics.tick()
+                    looksOpen = !looksOpen
+                }
             }
-            if (state.macroAvailable) {
+            if (state.showLensExtras && state.macroAvailable) {
                 GlassIconButton(
                     icon = Icons.Filled.LocalFlorist,
                     description = stringResource(R.string.cd_macro),

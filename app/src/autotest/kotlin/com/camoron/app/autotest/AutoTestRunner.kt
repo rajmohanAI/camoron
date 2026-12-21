@@ -6,7 +6,6 @@ import com.camoron.domain.model.CameraSettings
 import com.camoron.domain.model.CameraState
 import com.camoron.domain.model.LensFacing
 import com.camoron.domain.model.ManualSettings
-import com.camoron.domain.model.PhotoAdjustments
 import com.camoron.domain.model.ProPreset
 import com.camoron.domain.model.ScanMath
 import com.camoron.domain.model.ScanSet
@@ -467,10 +466,6 @@ class AutoTestRunner(
             delay(SHORT_MS)
             state.rawActive
         }
-        is StepSetup.Aperture -> {
-            vm.setPortraitAperture(setup.fNumber)
-            true
-        }
         is StepSetup.Dials -> setDials(setup)
         is StepSetup.DialSweep -> sweepDials(setup)
     }
@@ -538,7 +533,6 @@ class AutoTestRunner(
             }
             StepSetup.Raw -> vm.setRawEnabled(false)
             is StepSetup.Dials, is StepSetup.DialSweep -> vm.updateSettings { ManualSettings.AUTO }
-            is StepSetup.Aperture -> vm.setPortraitAperture(PhotoAdjustments.DEFAULT_APERTURE)
         }
         awaitPreview(OPEN_TIMEOUT_MS)
     }

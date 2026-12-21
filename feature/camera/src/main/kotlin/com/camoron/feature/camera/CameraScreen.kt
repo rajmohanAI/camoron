@@ -346,13 +346,6 @@ fun CameraScreen(
                     if (state.mode == CaptureMode.GEOTAG) {
                         GeoTagCard(state, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                     }
-                    if (state.showApertureControl) {
-                        ApertureControl(
-                            aperture = state.portraitAperture,
-                            onChange = viewModel::setPortraitAperture,
-                            modifier = Modifier.padding(horizontal = 12.dp).glass(RoundedCornerShape(20.dp)),
-                        )
-                    }
                     // High-Res is the whole sensor at 1x, without looks.
                     if (!state.highResActive) {
                         LensRow(
