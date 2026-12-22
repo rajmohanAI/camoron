@@ -119,42 +119,18 @@ class PortraitMathTest {
     }
 
     @Test
-    fun `the quick sRGB lookup stays within a step of the exact one`() {
-        for (i in 0..1000) {
-            val v = i / 1000f
-            assertThat(kotlin.math.abs(PortraitMath.toSrgbFast(v) - PortraitMath.toSrgb(v))).isAtMost(1)
-        }
-        assertThat(PortraitMath.toSrgbFast(-1f)).isEqualTo(0)
-        assertThat(PortraitMath.toSrgbFast(2f)).isEqualTo(255)
-    }
-
-    @Test
-    fun `the live overlay blurs the background at half size and leaves the subject clear`() {
-        val w = 41
-        val h = 30
-        // Left half a flat grey, right half white; the subject is a block in the middle.
-        val pixels = IntArray(w * h) { if (it % w < 20) 0xFF808080.toInt() else 0xFFFFFFFF.toInt() }
-        val mask = FloatArray(w * h) { i -> if (i % w in 16..24 && i / w in 10..19) 1f else 0f }
-        val overlay = PortraitMath.liveOverlay(pixels, w, h, mask, radius = 4)
-        assertThat(overlay).hasLength(w * h)
-        // The subject is left fully transparent, the background fully covered.
-        assertThat(overlay[15 * w + 20] ushr 24).isEqualTo(0)
-        assertThat(overlay[2 * w + 2] ushr 24).isEqualTo(255)
-        // Flat background far from any edge keeps its colour, and the far side keeps white.
-        assertThat((overlay[2 * w + 2] shr 16) and 0xFF).isWithin(2).of(0x80)
-        assertThat(overlay[2 * w + 39] and 0xFFFFFF).isEqualTo(0xFFFFFF)
-        // Across the grey/white edge the background is softened.
-        val across = (overlay[2 * w + 20] shr 16) and 0xFF
-        assertThat(across).isGreaterThan(0x88)
-        assertThat(across).isLessThan(0xF8)
-    }
-
-    @Test
-    fun `the live overlay copes with tiny and odd sized frames`() {
-        for ((w, h) in listOf(1 to 1, 1 to 5, 3 to 2, 8 to 8)) {
-            val overlay = PortraitMath.liveOverlay(IntArray(w * h) { 0xFF336699.toInt() }, w, h, FloatArray(w * h), radius = 3)
-            assertThat(overlay).hasLength(w * h)
-            assertThat(overlay.all { it ushr 24 == 255 }).isTrue()
-        }
+    fun `a statue the person model half sees is kept whole by its object outline`() {
+        val n = 10
+        // The "person" is just the statue's face; the object finder sees the whole statue.
+        val face = FloatArray(n * n) { i -> if (i % n in 4..5 && i / n in 4..5) 0.8f else 0f }
+        val statue = FloatArray(n * n) { i -> if (i % n in 3..6 && i / n in 1..8) 0.9f else 0f }
+        val lamp = FloatArray(n * n) { i -> if (i % n == 0 && i / n in 0..3) 0.9f else 0f }
+        val merged = PortraitMath.withOverlapping(face, listOf(statue, lamp))
+        assertThat(merged[1 * n + 3]).isEqualTo(0.9f)
+        assertThat(merged[4 * n + 4]).isEqualTo(0.9f)
+        // Something elsewhere in the room doesn't join in.
+        assertThat(merged[0]).isEqualTo(0f)
+        // Nothing overlapping: the people as they were.
+        assertThat(PortraitMath.withOverlapping(face, listOf(lamp))).isSameInstanceAs(face)
     }
 }

@@ -46,7 +46,7 @@ import com.camoron.domain.model.VideoSpec
 import com.camoron.domain.model.WhiteBalance
 import com.camoron.domain.model.ZoomPreset
 import com.camoron.domain.portrait.PortraitAutoBlur
-import com.camoron.domain.portrait.PortraitTracker
+import com.camoron.domain.portrait.PortraitMatte
 import com.camoron.domain.repository.CameraController
 import com.camoron.domain.repository.LocationProvider
 import com.camoron.domain.repository.MediaRepository
@@ -997,64 +997,74 @@ class CameraViewModel @Inject constructor(
     /** Portrait's background blur, picked from how much of the frame the subject fills. */
     private val portraitBlur = PortraitAutoBlur()
 
-    /** Keeps the live blur on the subject between the models' masks; see [PortraitTracker]. */
-    private val portraitTracker = PortraitTracker()
     private val portraitCounters = PortraitCounters()
 
+    /** The last subject the models found for the live blur, and where its middle was. */
+    @Volatile
+    private var portraitMask: FloatArray? = null
+
+    @Volatile
+    private var portraitCentre: Pair<Float, Float>? = null
+
+    /** Whether the subject moved between the last two looks; the models then look again sooner. */
+    @Volatile
+    private var portraitMoving = false
+
     /**
-     * Portrait's live viewfinder blur, driven by the viewfinder: [LivePortrait.findSubject] runs
-     * the models on a frame every so often ([LivePortrait.findGapMs]), and [LivePortrait.render]
-     * blurs every frame around the subject as it is now, as softly as [PortraitAutoBlur] picks.
+     * Portrait's live viewfinder, driven by the GPU's preview: [LivePortrait.findSubject] runs the
+     * models on a small frame every so often ([LivePortrait.findGapMs]), and the GPU blurs every
+     * frame around that subject as softly as [PortraitAutoBlur] picks ([LivePortrait.blurShare]).
      */
     val livePortrait: LivePortrait = object : LivePortrait {
-        override suspend fun findSubject(pixels: IntArray, width: Int, height: Int) {
+        override suspend fun findSubject(pixels: IntArray, width: Int, height: Int): FloatArray? {
             // The preview frame is the same upright picture the user tapped, so the tap applies as is.
             val focus = _uiState.value.portraitFocus
             val started = System.nanoTime()
             val mask = runCatching { captureAndSave.portraitSubject(pixels, width, height, focus) }.getOrNull()
-            // Portrait closed while the models worked: leave the tracker cleared.
+            // Portrait closed while the models worked: leave it forgotten.
             currentCoroutineContext().ensureActive()
             portraitCounters.found(System.nanoTime() - started, mask != null)
             portraitFoundFocus = focus
             // A tap on another subject while the models worked: this mask is for the old one.
-            if (focus != _uiState.value.portraitFocus) return
+            if (focus != _uiState.value.portraitFocus) return portraitMask
             if (mask == null) {
-                // One miss (a blink, a turn of the head) keeps following the last subject; only
-                // when the models keep finding nobody does the blur go.
-                if (++portraitMisses >= PORTRAIT_MISSES_TO_CLEAR) portraitTracker.clear()
-                return
+                // One miss (a blink, a turn of the head) keeps the last subject; only when the
+                // models keep finding nobody does the blur go.
+                if (++portraitMisses >= PORTRAIT_MISSES_TO_CLEAR) {
+                    portraitMask = null
+                    portraitCentre = null
+                }
+                return portraitMask
             }
             portraitMisses = 0
             portraitBlur.onSubject(mask, width * height)
-            withContext(Dispatchers.Default) {
-                portraitTracker.setSubject(mask, PortraitTracker.luma(pixels, width * height), width, height)
-            }
+            val centre = PortraitMatte.centre(mask, width, height)
+            val before = portraitCentre
+            portraitMoving = centre != null && before != null &&
+                kotlin.math.hypot(centre.first - before.first, centre.second - before.second) >= PORTRAIT_MOVING_SHARE
+            portraitCentre = centre
+            portraitMask = mask
+            return mask
         }
 
-        override suspend fun render(pixels: IntArray, width: Int, height: Int): IntArray? {
-            val started = System.nanoTime()
-            val mask = withContext(Dispatchers.Default) {
-                portraitTracker.follow(PortraitTracker.luma(pixels, width * height), width, height)
-            }
-            val strength = PhotoAdjustments.DEFAULT_APERTURE / portraitBlur.step(started)
-            val overlay = mask?.let {
-                runCatching { captureAndSave.portraitOverlay(pixels, width, height, it, strength) }.getOrNull()
-            }
-            portraitCounters.rendered(System.nanoTime() - started, overlay != null)
-            return overlay
-        }
+        override fun blurShare(nowNs: Long): Float =
+            PreviewRenderer.BLUR_SHARE * PhotoAdjustments.DEFAULT_APERTURE / portraitBlur.step(nowNs)
 
         override fun findGapMs(): Long = when {
             _uiState.value.isCapturing -> PORTRAIT_FIND_GAP_CAPTURING_MS
             // A tap on another subject: look for it straight away.
             _uiState.value.portraitFocus != portraitFoundFocus -> 0L
-            portraitTracker.motion >= PORTRAIT_MOVING_PX -> PORTRAIT_FIND_GAP_MOVING_MS
+            portraitMoving -> PORTRAIT_FIND_GAP_MOVING_MS
             else -> PORTRAIT_FIND_GAP_STILL_MS
         }
 
+        override fun frameDrawn(nanos: Long, blurred: Boolean) = portraitCounters.rendered(nanos, blurred)
+
         override fun stop() {
             portraitMisses = 0
-            portraitTracker.clear()
+            portraitMask = null
+            portraitCentre = null
+            portraitMoving = false
             portraitBlur.reset()
         }
     }
@@ -1788,15 +1798,15 @@ class CameraViewModel @Inject constructor(
         const val GEO_REFRESH_MS = 5_000L
         const val GEO_RETRY_MS = 1_000L
         /**
-         * Pauses between the models' looks for Portrait's live subject. Before Dec 2026 they ran
-         * back to back, which kept every core busy, slowed the viewfinder and the shot, and
-         * warmed the phone; the tracker keeps the blur on the subject in between.
+         * Pauses between the models' looks for Portrait's live subject, so they don't keep every
+         * core busy, slow the shot or warm the phone. In between, the GPU snaps the last mask to
+         * the edges of each new frame, which keeps up with small moves.
          */
-        const val PORTRAIT_FIND_GAP_MOVING_MS = 120L
-        const val PORTRAIT_FIND_GAP_STILL_MS = 450L
+        const val PORTRAIT_FIND_GAP_MOVING_MS = 60L
+        const val PORTRAIT_FIND_GAP_STILL_MS = 300L
         const val PORTRAIT_FIND_GAP_CAPTURING_MS = 250L
-        /** Subject speed (working pixels a frame) above which it counts as moving. */
-        const val PORTRAIT_MOVING_PX = 1.5f
+        /** How far the subject's middle moves between two looks (share of the frame) to count as moving. */
+        const val PORTRAIT_MOVING_SHARE = 0.012f
         const val PORTRAIT_MISSES_TO_CLEAR = 2
     }
 }

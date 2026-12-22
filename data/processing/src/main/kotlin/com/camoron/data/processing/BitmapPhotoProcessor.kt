@@ -166,9 +166,6 @@ class BitmapPhotoProcessor @Inject constructor(
     override suspend fun portraitSubject(pixels: IntArray, width: Int, height: Int, focus: ImagePoint?): FloatArray? =
         withContext(Dispatchers.Default) { portraitBlur.previewSubject(pixels, width, height, focus) }
 
-    override suspend fun portraitOverlay(pixels: IntArray, width: Int, height: Int, mask: FloatArray, strength: Float): IntArray? =
-        withContext(Dispatchers.Default) { portraitBlur.previewOverlay(pixels, width, height, mask, strength) }
-
     override suspend fun developRaw(burst: RawBurst): CapturedImage {
         val preview = burst.preview
         return withContext(processing) {

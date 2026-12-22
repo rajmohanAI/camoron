@@ -102,7 +102,6 @@ class CameraViewModelTest {
             merged += frames.size
             return frames.first()
         }
-        val previewStrengths = mutableListOf<Float>()
         val subjectFocus = mutableListOf<com.camoron.domain.model.ImagePoint?>()
         var nobodyInView = false
         override suspend fun portraitSubject(pixels: IntArray, width: Int, height: Int, focus: com.camoron.domain.model.ImagePoint?): FloatArray? {
@@ -110,10 +109,6 @@ class CameraViewModelTest {
             if (nobodyInView) return null
             // The left half of the frame is the subject.
             return FloatArray(width * height) { if (it % width < width / 2) 1f else 0f }
-        }
-        override suspend fun portraitOverlay(pixels: IntArray, width: Int, height: Int, mask: FloatArray, strength: Float): IntArray? {
-            previewStrengths += strength
-            return IntArray(width * height)
         }
         val developed = mutableListOf<Int>()
         override suspend fun developRaw(burst: RawBurst): CapturedImage {
@@ -443,20 +438,20 @@ class CameraViewModelTest {
         val vm = viewModel()
         vm.setMode(CaptureMode.PORTRAIT)
         val frame = IntArray(8 * 8) { if (it % 8 < 4) 0xFF202020.toInt() else 0xFFC0C0C0.toInt() }
-        // Nothing is blurred before the subject has been found.
-        assertThat(vm.livePortrait.render(frame, 8, 8)).isNull()
-        vm.livePortrait.findSubject(frame, 8, 8)
-        assertThat(vm.livePortrait.render(frame, 8, 8)).hasLength(64)
-        vm.livePortrait.render(frame, 8, 8)
+        assertThat(vm.livePortrait.findSubject(frame, 8, 8)).hasLength(64)
         // From the usual f/1.8 the blur glides towards f/1.4 (the subject fills half the frame),
         // never past it and never back.
-        val strengths = processor.previewStrengths
-        assertThat(strengths).hasSize(2)
-        assertThat(strengths).isInOrder()
-        strengths.forEach { assertThat(it).isIn(com.google.common.collect.Range.closed(1f, 1.8f / 1.4f + 0.001f)) }
+        val usual = PreviewRenderer.BLUR_SHARE
+        val shares = listOf(0L, 33L, 66L, 2_000L).map { vm.livePortrait.blurShare(1_000_000_000L + it * 1_000_000L) }
+        assertThat(shares.first()).isWithin(1e-6f).of(usual)
+        assertThat(shares).isInOrder()
+        shares.forEach { assertThat(it).isIn(com.google.common.collect.Range.closed(usual, usual * 1.8f / 1.4f + 1e-5f)) }
+        assertThat(shares.last()).isWithin(1e-4f).of(usual * 1.8f / 1.4f)
+        vm.livePortrait.frameDrawn(1_000_000L, blurred = false)
+        vm.livePortrait.frameDrawn(1_000_000L, blurred = true)
         val stats = vm.portraitStats()
-        assertThat(stats.frames).isEqualTo(3)
-        assertThat(stats.blurred).isEqualTo(2)
+        assertThat(stats.frames).isEqualTo(2)
+        assertThat(stats.blurred).isEqualTo(1)
         assertThat(stats.found).isEqualTo(1)
     }
 
@@ -466,7 +461,6 @@ class CameraViewModelTest {
         vm.setMode(CaptureMode.PORTRAIT)
         val frame = IntArray(8 * 8) { if (it % 8 < 4) 0xFF202020.toInt() else 0xFFC0C0C0.toInt() }
         vm.livePortrait.findSubject(frame, 8, 8)
-        vm.livePortrait.render(frame, 8, 8)
         // A still subject: the models rest between looks rather than running back to back.
         assertThat(vm.livePortrait.findGapMs()).isAtLeast(300L)
         vm.focusAt(0.7f, 0.5f)
@@ -480,12 +474,10 @@ class CameraViewModelTest {
         val vm = viewModel()
         vm.setMode(CaptureMode.PORTRAIT)
         val frame = IntArray(8 * 8) { if (it % 8 < 4) 0xFF202020.toInt() else 0xFFC0C0C0.toInt() }
-        vm.livePortrait.findSubject(frame, 8, 8)
+        val first = vm.livePortrait.findSubject(frame, 8, 8)
         processor.nobodyInView = true
-        vm.livePortrait.findSubject(frame, 8, 8)
-        assertThat(vm.livePortrait.render(frame, 8, 8)).isNotNull()
-        vm.livePortrait.findSubject(frame, 8, 8)
-        assertThat(vm.livePortrait.render(frame, 8, 8)).isNull()
+        assertThat(vm.livePortrait.findSubject(frame, 8, 8)).isSameInstanceAs(first)
+        assertThat(vm.livePortrait.findSubject(frame, 8, 8)).isNull()
     }
 
     @Test
@@ -494,9 +486,10 @@ class CameraViewModelTest {
         vm.setMode(CaptureMode.PORTRAIT)
         val frame = IntArray(8 * 8) { if (it % 8 < 4) 0xFF202020.toInt() else 0xFFC0C0C0.toInt() }
         vm.livePortrait.findSubject(frame, 8, 8)
-        assertThat(vm.livePortrait.render(frame, 8, 8)).isNotNull()
         vm.livePortrait.stop()
-        assertThat(vm.livePortrait.render(frame, 8, 8)).isNull()
+        processor.nobodyInView = true
+        // Nothing is held over from before: the first miss already means nobody.
+        assertThat(vm.livePortrait.findSubject(frame, 8, 8)).isNull()
     }
 
     @Test

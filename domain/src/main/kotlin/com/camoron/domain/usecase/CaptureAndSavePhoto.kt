@@ -30,10 +30,6 @@ class CaptureAndSavePhoto @Inject constructor(
     suspend fun portraitSubject(pixels: IntArray, width: Int, height: Int, focus: ImagePoint? = null): FloatArray? =
         processor.portraitSubject(pixels, width, height, focus)
 
-    /** Portrait's live viewfinder blur; see [PhotoProcessor.portraitOverlay]. */
-    suspend fun portraitOverlay(pixels: IntArray, width: Int, height: Int, mask: FloatArray, strength: Float): IntArray? =
-        processor.portraitOverlay(pixels, width, height, mask, strength)
-
     /**
      * Returns the gallery URI of the JPEG; the DNG, if any, is saved alongside it untouched (RAW keeps
      * the full sensor frame, so crop, look and mirror apply to the JPEG only).

@@ -28,7 +28,7 @@ enum class TestAction {
     MODE_WHEEL,
     /** Watches Portrait's live blur for a few seconds and reports its speed and whether it found a subject. */
     PORTRAIT_LIVE,
-    /** Runs Portrait's moving-subject check (a simulated subject crossing the frame) on this phone. */
+    /** Runs Portrait's edge check (a simulated subject, still, shaken and moving) on this phone. */
     PORTRAIT_MOTION,
 
     /** 3D Scanner: takes [AutoTestPlan.MODEL_SHOTS] photos and builds a 3D model from them. */

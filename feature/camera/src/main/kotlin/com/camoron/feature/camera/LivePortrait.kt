@@ -1,27 +1,34 @@
 package com.camoron.feature.camera
 
 /**
- * Portrait's live background blur, in two halves that run side by side so the blur keeps up with
- * a moving subject: finding the subject takes the models a moment, blurring around it takes a few
- * milliseconds and happens on every frame.
+ * Portrait's live viewfinder. The GPU builds every frame itself (see [PreviewRenderer]): the
+ * subject sharp, the background blurred, both from that same frame. This side finds the subject
+ * on a small copy of a frame every so often and says how soft the background should be.
  */
 interface LivePortrait {
-    /** Works out the subject of a small upright frame (ARGB, width, height). Slow; one at a time. */
-    suspend fun findSubject(pixels: IntArray, width: Int, height: Int)
+    /**
+     * The subject of a small upright frame (ARGB, width, height), as a mask of the same size (1
+     * keep sharp, 0 blur), or null when there is nothing to keep sharp. One look missing the
+     * subject (a blink, a turn of the head) gives back the last mask, so the blur doesn't blink.
+     * Slow; one at a time.
+     */
+    suspend fun findSubject(pixels: IntArray, width: Int, height: Int): FloatArray?
 
     /**
-     * The overlay for this frame: the blurred background, the subject left transparent where it
-     * is now. Null shows the sharp picture (nothing to keep sharp, or the subject can't be followed).
+     * The background blur for a frame shown at [nowNs], as a share of the picture's long side;
+     * eased towards what the subject's size calls for ([com.camoron.domain.portrait.PortraitAutoBlur]).
      */
-    suspend fun render(pixels: IntArray, width: Int, height: Int): IntArray?
+    fun blurShare(nowNs: Long): Float
 
     /**
      * How long to wait after a [findSubject] before the next, asked on every frame: none once the
-     * user taps another subject, short while the subject moves, long while it holds still (the
-     * tracker keeps the blur on it in between), and a pause while a photo is being taken, so the
-     * models never compete with the shot or keep the phone busy for nothing.
+     * user taps another subject, short while the subject moves, longer while it holds still, and
+     * a pause while a photo is being taken, so the models never compete with the shot.
      */
     fun findGapMs(): Long
+
+    /** A frame was drawn in [nanos]; [blurred] if it showed the blur. For the tester's report. */
+    fun frameDrawn(nanos: Long, blurred: Boolean)
 
     /** Portrait closed or the picture went away: forget the subject. */
     fun stop()
