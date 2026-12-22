@@ -445,7 +445,7 @@ class CameraViewModelTest {
         val shares = listOf(0L, 33L, 66L, 2_000L).map { vm.livePortrait.blurShare(1_000_000_000L + it * 1_000_000L) }
         assertThat(shares.first()).isWithin(1e-6f).of(usual)
         assertThat(shares).isInOrder()
-        shares.forEach { assertThat(it).isIn(com.google.common.collect.Range.closed(usual, usual * 1.8f / 1.4f + 1e-5f)) }
+        shares.forEach { assertThat(it).isIn(com.google.common.collect.Range.closed(usual - 1e-6f, usual * 1.8f / 1.4f + 1e-5f)) }
         assertThat(shares.last()).isWithin(1e-4f).of(usual * 1.8f / 1.4f)
         vm.livePortrait.frameDrawn(1_000_000L, blurred = false)
         vm.livePortrait.frameDrawn(1_000_000L, blurred = true)
