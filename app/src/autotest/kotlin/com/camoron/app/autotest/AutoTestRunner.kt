@@ -378,28 +378,30 @@ class AutoTestRunner(
     }
 
     /**
-     * Portrait's moving-subject check, run on this phone's processor: a made-up subject crosses
-     * the frame while its masks arrive late, as on a real phone, first on a clean picture and then
-     * as a real viewfinder shows it (grain, auto exposure swinging, a shaking hand). Fails if the
-     * blur would cut into the subject, as in Raja's sample from Dec 2026, if it would leave a wide
-     * sharp patch of background around it (the Dec 2026 regression), or if following is too slow.
+     * Portrait's edge check, run on this phone's processor: a made-up subject in front of a busy
+     * room, its mask made small and late as the models' are, turned into the full-size matte the
+     * GPU uses ([com.camoron.domain.portrait.PortraitMatte]); still, then with grain and a shaking
+     * hand, then moving. Fails if the edge would cut into the subject or leave background sharp
+     * round it (the sharp blocks of Raja's samples, 22 Dec 2026).
      */
     private suspend fun portraitMotion(): Triple<StepStatus, String, String?> {
-        val (clean, real) = withContext(kotlinx.coroutines.Dispatchers.Default) {
-            PortraitMotionCheck.run() to PortraitMotionCheck.run(noise = 0.03f, shake = 2f, exposure = 0.15f)
+        val (still, real, moving) = withContext(kotlinx.coroutines.Dispatchers.Default) {
+            Triple(
+                PortraitMotionCheck.run(),
+                PortraitMotionCheck.run(noise = 0.03f, shake = 2f),
+                PortraitMotionCheck.run(speed = 2f),
+            )
         }
-        fun describe(r: PortraitMotionCheck.Result) = "%.1f%% of the subject blurred at worst (%.1f%% without following), %.0f%% of the background left sharp around it, %.1f ms a frame, %d of %d frames lost".format(
-            java.util.Locale.US, r.croppedTracked * 100, r.croppedStale * 100, r.sharpBackground * 100, r.trackMs, r.lostFrames, r.frames,
+        fun describe(r: PortraitMotionCheck.Result) = "%.1f%% of the subject blurred at worst (%.1f%% with the mask just stretched), %.1f%% of the background left sharp (%.1f%% stretched)".format(
+            java.util.Locale.US, r.croppedSubject * 100, r.croppedStretched * 100, r.sharpBackground * 100, r.sharpStretched * 100,
         )
-        val summary = "clean: ${describe(clean)}; real viewfinder: ${describe(real)}"
+        val summary = "still: ${describe(still)}; grain and shake: ${describe(real)}; moving: ${describe(moving)}; %.0f ms a frame on the processor (the GPU does it per frame)".format(java.util.Locale.US, still.matteMs)
         return when {
-            listOf(clean, real).any { it.croppedTracked > PORTRAIT_MAX_CROPPED || it.lostFrames > 0 } ->
-                Triple(StepStatus.FAIL, "Cut into the moving subject: $summary", null)
-            real.sharpBackground > PORTRAIT_MAX_SHARP_BACKGROUND ->
-                Triple(StepStatus.FAIL, "Left too much background sharp around the subject: $summary", null)
-            maxOf(clean.trackMs, real.trackMs) > PORTRAIT_MAX_TRACK_MS ->
-                Triple(StepStatus.FAIL, "Kept the subject sharp but too slowly: $summary", null)
-            else -> Triple(StepStatus.PASS, "Moving subject kept sharp: $summary", null)
+            listOf(still, real).any { it.croppedSubject > PORTRAIT_MAX_CROPPED } || moving.croppedSubject > PORTRAIT_MAX_CROPPED_MOVING ->
+                Triple(StepStatus.FAIL, "Cut into the subject: $summary", null)
+            listOf(still, real, moving).any { it.sharpBackground > PORTRAIT_MAX_SHARP_BACKGROUND } ->
+                Triple(StepStatus.FAIL, "Left background sharp round the subject: $summary", null)
+            else -> Triple(StepStatus.PASS, "Clean subject edge: $summary", null)
         }
     }
 
@@ -662,10 +664,12 @@ class AutoTestRunner(
         /** Below this the blur visibly trails a moving subject. */
         const val PORTRAIT_MIN_FPS = 12f
         const val PORTRAIT_GOOD_FPS = 20f
-        const val PORTRAIT_MAX_CROPPED = 0.02f
-        /** Share of the background a moving subject may leave sharp around it on a real viewfinder. */
-        const val PORTRAIT_MAX_SHARP_BACKGROUND = 0.12f
-        const val PORTRAIT_MAX_TRACK_MS = 12f
+        /** Share of a still subject the edge may blur (the unit tests hold it under 1% and 3%). */
+        const val PORTRAIT_MAX_CROPPED = 0.03f
+        /** The same for a subject that moved since its mask. */
+        const val PORTRAIT_MAX_CROPPED_MOVING = 0.06f
+        /** Share of the background that may stay sharp round the subject. */
+        const val PORTRAIT_MAX_SHARP_BACKGROUND = 0.02f
         const val MAX_CYCLES = 5
         const val ESTIMATED_STEPS_PER_SIDE = 20
         const val MODEL_BUILD_TIMEOUT_MS = 180_000L

@@ -97,22 +97,6 @@ class PortraitBlur @Inject constructor(
     }
 
     /**
-     * The fast half of the live look, run on every frame: [pixels] ([width]×[height] ARGB) come
-     * back as an overlay that holds the blurred background, with the subject ([mask], 1 sharp)
-     * left transparent so the sharp preview shows through it; see [PortraitMath.liveOverlay]. Not
-     * synchronized, so it never waits for the models working on [previewSubject].
-     */
-    fun previewOverlay(pixels: IntArray, width: Int, height: Int, mask: FloatArray, strength: Float): IntArray? {
-        if (failed || previewFailed || width <= 0 || height <= 0 || pixels.size < width * height || mask.size < width * height) return null
-        return try {
-            val radius = max(1, (max(width, height) * BLUR_RADIUS * strength).roundToInt())
-            PortraitMath.liveOverlay(pixels, width, height, mask, radius)
-        } catch (e: OutOfMemoryError) {
-            null
-        }
-    }
-
-    /**
      * What to keep sharp, on a [MODEL_SIZE]² grid laid over [bitmap] as stored: one subject, never
      * scattered patches. With a tap ([focus], upright), the person or object under it; otherwise
      * the people if there are any, else the main object. Null when nothing clear is found.
@@ -124,7 +108,10 @@ class PortraitBlur @Inject constructor(
         val onPerson = seed != null && people[seed] > 0.5f
         var what = "the person"
         val upright = if (hasPeople && (seed == null || onPerson)) {
-            PortraitMath.isolate(people, MODEL_SIZE, seed)
+            // Objects that the "person" is part of (a statue) or holds come along with it.
+            val merged = subjects(bitmap, rotationDegrees)?.let { PortraitMath.withOverlapping(people, it) } ?: people
+            if (merged !== people) what = "the person and what goes with it"
+            PortraitMath.isolate(merged, MODEL_SIZE, seed)
         } else {
             val objects = subjects(bitmap, rotationDegrees)
             val pick = objects?.let { PortraitMath.pickSubject(it, MODEL_SIZE, seed) }
@@ -189,35 +176,54 @@ class PortraitBlur @Inject constructor(
         val probability = keepMask(bitmap, rotationDegrees, focus) ?: return false
         val width = bitmap.width
         val height = bitmap.height
-        val scale = WORK_SIZE.toFloat() / max(width, height)
-        val ww = max(1, (width * scale).roundToInt())
-        val wh = max(1, (height * scale).roundToInt())
-        val work = Bitmap.createScaledBitmap(bitmap, ww, wh, true)
-        val pixels = IntArray(ww * wh)
-        work.getPixels(pixels, 0, ww, 0, 0, ww, wh)
-        if (work !== bitmap) work.recycle()
+        // The edge is worked out finer than the blur: a blurred background hides its working
+        // size, the subject's outline doesn't.
+        val (mw, mh) = workSize(width, height, MASK_SIZE)
+        val maskPixels = scaledPixels(bitmap, mw, mh)
+        val maskGuide = FloatArray(mw * mh)
+        split(maskPixels, maskGuide, null)
+        val mask = PortraitMath.refineMask(probability, MODEL_SIZE, maskGuide, mw, mh)
 
-        val guide = FloatArray(ww * wh)
+        val (ww, wh) = workSize(width, height, WORK_SIZE)
+        val pixels = scaledPixels(bitmap, ww, wh)
         val planes = Array(3) { FloatArray(ww * wh) }
-        split(pixels, guide, planes)
-        val mask = PortraitMath.refineMask(probability, MODEL_SIZE, guide, ww, wh)
+        split(pixels, null, planes)
+        val weights = FloatArray(ww * wh) { i ->
+            PortraitMath.bilinear(mask, mw, mh, (i % ww + 0.5f) * mw / ww - 0.5f, (i / ww + 0.5f) * mh / wh - 0.5f)
+        }
         val radius = max(1, (max(ww, wh) * BLUR_RADIUS * strength).roundToInt())
-        val blurred = PortraitMath.blurBackground(planes, mask, ww, wh, radius)
-        composite(bitmap, mask, blurred, ww, wh)
+        val blurred = PortraitMath.blurBackground(planes, weights, ww, wh, radius)
+        composite(bitmap, mask, mw, mh, blurred, ww, wh)
         return true
     }
 
-    /** Brightness guide and linear colour planes of [pixels], for the mask and the blur. */
-    private fun split(pixels: IntArray, guide: FloatArray, planes: Array<FloatArray>) {
-        for (i in guide.indices) {
+    /** [width]×[height] scaled so its long side is at most [longSide]. */
+    private fun workSize(width: Int, height: Int, longSide: Int): Pair<Int, Int> {
+        val scale = (longSide.toFloat() / max(width, height)).coerceAtMost(1f)
+        return max(1, (width * scale).roundToInt()) to max(1, (height * scale).roundToInt())
+    }
+
+    private fun scaledPixels(bitmap: Bitmap, w: Int, h: Int): IntArray {
+        val work = Bitmap.createScaledBitmap(bitmap, w, h, true)
+        val pixels = IntArray(w * h)
+        work.getPixels(pixels, 0, w, 0, 0, w, h)
+        if (work !== bitmap) work.recycle()
+        return pixels
+    }
+
+    /** Brightness [guide] and linear colour [planes] of [pixels] (either may be skipped), for the mask and the blur. */
+    private fun split(pixels: IntArray, guide: FloatArray?, planes: Array<FloatArray>?) {
+        for (i in pixels.indices) {
             val c = pixels[i]
             val r = (c shr 16) and 0xFF
             val g = (c shr 8) and 0xFF
             val b = c and 0xFF
-            guide[i] = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
-            planes[0][i] = PortraitMath.toLinear(r)
-            planes[1][i] = PortraitMath.toLinear(g)
-            planes[2][i] = PortraitMath.toLinear(b)
+            if (guide != null) guide[i] = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+            if (planes != null) {
+                planes[0][i] = PortraitMath.toLinear(r)
+                planes[1][i] = PortraitMath.toLinear(g)
+                planes[2][i] = PortraitMath.toLinear(b)
+            }
         }
     }
 
@@ -255,19 +261,24 @@ class PortraitBlur @Inject constructor(
         return PortraitMath.personProbability(logits, pixels.size, CLASSES)
     }
 
-    /** Lays the blurred background under the sharp person at full resolution, row by row. */
-    private fun composite(bitmap: Bitmap, mask: FloatArray, blurred: Array<FloatArray>, ww: Int, wh: Int) {
+    /**
+     * Lays the blurred background ([ww]×[wh]) under the sharp subject at full resolution, row by
+     * row, through the finer [mask] ([mw]×[mh]).
+     */
+    private fun composite(bitmap: Bitmap, mask: FloatArray, mw: Int, mh: Int, blurred: Array<FloatArray>, ww: Int, wh: Int) {
         val width = bitmap.width
         val height = bitmap.height
-        // Where each output column falls in the working image.
+        // Where each output column falls in the mask and in the blurred background.
+        val mx = FloatArray(width) { ((it + 0.5f) * mw / width - 0.5f).coerceIn(0f, (mw - 1).toFloat()) }
         val sx = FloatArray(width) { ((it + 0.5f) * ww / width - 0.5f).coerceIn(0f, (ww - 1).toFloat()) }
         val row = IntArray(width)
         for (y in 0 until height) {
+            val my = (y + 0.5f) * mh / height - 0.5f
             val wy = (y + 0.5f) * wh / height - 0.5f
             bitmap.getPixels(row, 0, width, 0, y, width, 1)
             var changed = false
             for (x in 0 until width) {
-                val m = PortraitMath.bilinear(mask, ww, wh, sx[x], wy)
+                val m = PortraitMath.bilinear(mask, mw, mh, mx[x], my)
                 if (m >= KEEP) continue
                 val c = row[x]
                 val keep = m.coerceAtLeast(0f)
@@ -294,8 +305,10 @@ class PortraitBlur @Inject constructor(
         const val MODEL_SIZE = 256
         const val CLASSES = 6
         const val CPU_THREADS = 4
-        /** Long side of the image the mask and blur are worked out on. */
+        /** Long side of the image the blur is worked out on. */
         const val WORK_SIZE = 1024
+        /** Long side of the image the subject's edge is worked out on: finer, as the edge shows. */
+        const val MASK_SIZE = 1536
         /** Blur radius as a fraction of the photo's long side, roughly an f/1.8 portrait lens. */
         const val BLUR_RADIUS = 0.012f
         const val MIN_COVERAGE = 0.01f
