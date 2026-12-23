@@ -46,7 +46,6 @@ import com.camoron.domain.model.VideoSpec
 import com.camoron.domain.model.WhiteBalance
 import com.camoron.domain.model.ZoomPreset
 import com.camoron.domain.portrait.PortraitAutoBlur
-import com.camoron.domain.portrait.PortraitMatte
 import com.camoron.domain.repository.CameraController
 import com.camoron.domain.repository.LocationProvider
 import com.camoron.domain.repository.MediaRepository
@@ -375,6 +374,10 @@ data class CameraUiState(
             else -> 0
         }
 
+    /** Portrait worked out by Camoron (the phone has no portrait mode of its own to run). */
+    val softwarePortrait: Boolean
+        get() = mode == CaptureMode.PORTRAIT && activeExtension != CameraExtension.BOKEH
+
     /**
      * The maker's own mode to open, if any. Night set to On on a camera whose maker offers its own
      * Night mode uses that; Night on Auto keeps the normal camera, because deciding when it is dark
@@ -383,8 +386,11 @@ data class CameraUiState(
      */
     val wantedExtension: CameraExtension?
         get() {
-            if (!showNightControl || flashForced || macro) return null
             val offered = selectedCamera?.extensions.orEmpty()
+            // Portrait runs the phone's own portrait (bokeh) mode where the phone offers one: the
+            // maker's depth hardware and tuning beat anything worked out from the picture alone.
+            if (mode == CaptureMode.PORTRAIT) return CameraExtension.BOKEH.takeIf { it in offered && !macro }
+            if (!showNightControl || flashForced || macro) return null
             if (cameraSettings.night == NightSetting.ON) return CameraExtension.NIGHT.takeIf { it in offered }
             if (!cameraSettings.phoneHdr) return null
             return listOf(CameraExtension.HDR, CameraExtension.AUTO).firstOrNull { it in offered }
@@ -864,7 +870,10 @@ class CameraViewModel @Inject constructor(
             before.selectedCamera?.let { selected -> viewModelScope.launch { select(selected, zoom = before.zoomRatio) } }
             return
         }
-        if (syncExtensionSession()) return
+        if (syncExtensionSession()) {
+            if (mode == CaptureMode.PORTRAIT) portraitZoom()
+            return
+        }
         if (_uiState.value.rawStream != rawBefore) {
             // Leaving or entering Pro with RAW on, or Detail, changes the session's streams.
             openIfReady()
@@ -999,83 +1008,47 @@ class CameraViewModel @Inject constructor(
 
     private val portraitCounters = PortraitCounters()
 
-    /** The last subject the models found for the live blur, and where its middle was. */
-    @Volatile
-    private var portraitMask: FloatArray? = null
-
-    @Volatile
-    private var portraitCentre: Pair<Float, Float>? = null
-
-    /** Whether the subject moved between the last two looks; the models then look again sooner. */
-    @Volatile
-    private var portraitMoving = false
-
     /**
-     * Portrait's live viewfinder, driven by the GPU's preview: [LivePortrait.findSubject] runs the
-     * models on a small frame every so often ([LivePortrait.findGapMs]), and the GPU blurs every
-     * frame around that subject as softly as [PortraitAutoBlur] picks ([LivePortrait.blurShare]).
+     * Portrait's live viewfinder, frame-locked: every frame the screen sends is processed whole,
+     * subject found and background blurred from its own pixels, as softly as [PortraitAutoBlur]
+     * picks, and only then shown.
      */
     val livePortrait: LivePortrait = object : LivePortrait {
-        override suspend fun findSubject(pixels: IntArray, width: Int, height: Int): FloatArray? {
+        override suspend fun process(pixels: IntArray, width: Int, height: Int): IntArray? {
             // The preview frame is the same upright picture the user tapped, so the tap applies as is.
             val focus = _uiState.value.portraitFocus
             val started = System.nanoTime()
-            val mask = runCatching { captureAndSave.portraitSubject(pixels, width, height, focus) }.getOrNull()
-            // Portrait closed while the models worked: leave it forgotten.
+            val strength = PhotoAdjustments.DEFAULT_APERTURE / portraitBlur.step(started)
+            val frame = runCatching { captureAndSave.portraitFrame(pixels, width, height, focus, strength) }.getOrNull()
             currentCoroutineContext().ensureActive()
-            portraitCounters.found(System.nanoTime() - started, mask != null)
-            portraitFoundFocus = focus
-            // A tap on another subject while the models worked: this mask is for the old one.
-            if (focus != _uiState.value.portraitFocus) return portraitMask
-            if (mask == null) {
-                // One miss (a blink, a turn of the head) keeps the last subject; only when the
-                // models keep finding nobody does the blur go.
-                if (++portraitMisses >= PORTRAIT_MISSES_TO_CLEAR) {
-                    portraitMask = null
-                    portraitCentre = null
-                }
-                return portraitMask
+            val nanos = System.nanoTime() - started
+            portraitCounters.found(nanos, frame != null)
+            portraitCounters.rendered(nanos, frame != null)
+            if (frame == null) {
+                // One miss (a blink, a turn of the head) keeps the last finished frame on screen a
+                // moment longer rather than flashing the sharp picture.
+                return if (++portraitMisses < PORTRAIT_MISSES_TO_CLEAR) portraitLast else null.also { portraitLast = null }
             }
             portraitMisses = 0
-            portraitBlur.onSubject(mask, width * height)
-            val centre = PortraitMatte.centre(mask, width, height)
-            val before = portraitCentre
-            portraitMoving = centre != null && before != null &&
-                kotlin.math.hypot(centre.first - before.first, centre.second - before.second) >= PORTRAIT_MOVING_SHARE
-            portraitCentre = centre
-            portraitMask = mask
-            return mask
+            portraitBlur.onCoverage(frame.coverage)
+            portraitLast = frame.pixels
+            return frame.pixels
         }
-
-        override fun blurShare(nowNs: Long): Float =
-            PreviewRenderer.BLUR_SHARE * PhotoAdjustments.DEFAULT_APERTURE / portraitBlur.step(nowNs)
-
-        override fun findGapMs(): Long = when {
-            _uiState.value.isCapturing -> PORTRAIT_FIND_GAP_CAPTURING_MS
-            // A tap on another subject: look for it straight away.
-            _uiState.value.portraitFocus != portraitFoundFocus -> 0L
-            portraitMoving -> PORTRAIT_FIND_GAP_MOVING_MS
-            else -> PORTRAIT_FIND_GAP_STILL_MS
-        }
-
-        override fun frameDrawn(nanos: Long, blurred: Boolean) = portraitCounters.rendered(nanos, blurred)
 
         override fun stop() {
             portraitMisses = 0
-            portraitMask = null
-            portraitCentre = null
-            portraitMoving = false
+            portraitLast = null
             portraitBlur.reset()
         }
     }
 
+    /** The last finished live frame, shown once more when the models miss a frame. */
+    @Volatile
+    private var portraitLast: IntArray? = null
+
     /** Looks in a row in which the models found nobody; see [livePortrait]. */
     @Volatile
     private var portraitMisses = 0
-
-    /** The tap the latest look for the live subject was made for. */
-    @Volatile
-    private var portraitFoundFocus: ImagePoint? = null
 
     /** How the live Portrait blur has been doing since Portrait was opened; for the tester's report. */
     fun portraitStats(): PortraitLiveStats = portraitCounters.snapshot()
@@ -1559,7 +1532,8 @@ class CameraViewModel @Inject constructor(
         look = state.cameraSettings.look,
         enhance = state.cameraSettings.enhance,
         zoom = digitalZoom(state),
-        portrait = state.mode == CaptureMode.PORTRAIT,
+        // The phone's own portrait mode blurs the photo itself.
+        portrait = state.softwarePortrait,
         portraitAperture = portraitBlur.aperture,
         // The front camera's preview is a mirror image of the photo it takes.
         portraitFocus = state.portraitFocus?.takeIf { state.mode == CaptureMode.PORTRAIT }?.let { tap ->
@@ -1797,16 +1771,6 @@ class CameraViewModel @Inject constructor(
         const val PLACE_REFRESH_METRES = 50.0
         const val GEO_REFRESH_MS = 5_000L
         const val GEO_RETRY_MS = 1_000L
-        /**
-         * Pauses between the models' looks for Portrait's live subject, so they don't keep every
-         * core busy, slow the shot or warm the phone. In between, the GPU snaps the last mask to
-         * the edges of each new frame, which keeps up with small moves.
-         */
-        const val PORTRAIT_FIND_GAP_MOVING_MS = 60L
-        const val PORTRAIT_FIND_GAP_STILL_MS = 300L
-        const val PORTRAIT_FIND_GAP_CAPTURING_MS = 250L
-        /** How far the subject's middle moves between two looks (share of the frame) to count as moving. */
-        const val PORTRAIT_MOVING_SHARE = 0.012f
         const val PORTRAIT_MISSES_TO_CLEAR = 2
     }
 }

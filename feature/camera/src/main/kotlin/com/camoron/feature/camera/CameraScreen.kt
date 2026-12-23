@@ -12,17 +12,13 @@ import android.view.OrientationEventListener
 import android.view.Surface
 import android.net.Uri
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import android.view.TextureView
+import android.widget.ImageView
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resume
-import com.camoron.core.common.DiagnosticLog
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -448,7 +444,7 @@ private fun PreviewArea(
                     onSurfaceReady = onSurfaceReady,
                     onSurfaceDestroyed = onSurfaceDestroyed,
                     modifier = Modifier.fillMaxSize().then(if (shapeBlur > 0f) Modifier.blur(SHAPE_BLUR * shapeBlur) else Modifier),
-                    portrait = portrait.takeIf { state.mode == CaptureMode.PORTRAIT },
+                    portrait = portrait.takeIf { state.softwarePortrait },
                 )
                 FocusIndicator(focusTarget, Modifier.fillMaxSize())
                 overlay()
@@ -468,7 +464,6 @@ private fun PreviewArea(
                 live = state.dualOpen,
                 onSurfaceReady = onInsetReady,
                 onSurfaceDestroyed = onInsetDestroyed,
-                gpu = false,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(12.dp)
@@ -504,8 +499,7 @@ private fun PreviewArea(
 
 /**
  * TextureView-backed preview, so the shot look can be drawn live as a colour filter. The buffer is
- * fixed to the camera's preview size so it is never stretched. The camera's frames reach it through
- * the GPU ([PreviewRenderer]), which builds Portrait's live blur into each frame.
+ * fixed to the camera's preview size so it is never stretched.
  *
  * While the camera switches (mode, lens, shape) the last frame stays on screen, softly blurred,
  * until the first new frame arrives, so a switch never flashes black or shows a squeezed picture.
@@ -521,58 +515,63 @@ private fun CameraPreview(
     onSurfaceDestroyed: () -> Unit,
     modifier: Modifier = Modifier,
     /**
-     * Draw the picture through the GPU ([PreviewRenderer]), which Portrait's live blur needs. The
-     * small Dual inset draws straight from the camera.
-     */
-    gpu: Boolean = true,
-    /**
-     * Portrait's live blur: every frame drawn whole on the GPU, the subject sharp and the
-     * background blurred; see [LivePortrait].
+     * Portrait's live blur: finished frames (subject sharp, background blurred, from each frame's
+     * own pixels) shown over the live picture; see [LivePortrait].
      */
     portrait: LivePortrait? = null,
 ) {
     val ready by rememberUpdatedState(onSurfaceReady)
     var textureView by remember { mutableStateOf<PreviewTextureView?>(null) }
+    var portraitOverlay by remember { mutableStateOf<Bitmap?>(null) }
+    val overlayAlpha = remember { Animatable(0f) }
     val portraitRun by rememberUpdatedState(portrait)
     val portraitOn = portrait != null && live
     LaunchedEffect(portraitOn, textureView) {
         val view = textureView
         if (!portraitOn || view == null) {
-            view?.setPortrait(false)
+            overlayAlpha.snapTo(0f)
+            portraitOverlay = null
             return@LaunchedEffect
         }
+        // Two bitmaps taking turns: one on screen while the next frame's blur is written into the other.
+        val buffers = arrayOfNulls<Bitmap>(2)
+        var next = 0
         // Kept, as the parameter is gone by the time Portrait is left.
         val opened = portraitRun
-        view.setPortrait(true)
         try {
             coroutineScope {
-                var finding: Job? = null
-                // When the models last finished looking for the subject; see [LivePortrait.findGapMs].
-                var foundAt = 0L
+                var shown = false
+                fun show(visible: Boolean) {
+                    if (visible == shown) return
+                    shown = visible
+                    launch { overlayAlpha.animateTo(if (visible) 1f else 0f, tween(if (visible) PORTRAIT_FADE_IN_MS else PORTRAIT_FADE_OUT_MS)) }
+                }
                 while (true) {
+                    // Frame-locked: take a frame, find its subject and blur its background from
+                    // its own pixels, and only then show it, covering the live picture. The cutout
+                    // always matches the picture it is shown on, however the phone moves.
+                    val frame = view.portraitFrame()
                     val live = portraitRun
-                    if (live != null) {
-                        // The GPU draws every frame; the models look for the subject now and then
-                        // on a small copy of one.
-                        if (finding?.isActive != true && System.nanoTime() - foundAt >= live.findGapMs() * 1_000_000) {
-                            finding = launch {
-                                val frame = view.grabFrame()
-                                if (frame != null) {
-                                    val (pixels, w, h) = frame
-                                    val mask = withContext(Dispatchers.Default) { live.findSubject(pixels, w, h) }
-                                    if (mask != null) view.setSubject(mask, pixels, w, h) else view.clearSubject()
-                                }
-                                foundAt = System.nanoTime()
-                            }
+                    if (frame != null && live != null) {
+                        val (pixels, w, h) = frame
+                        val result = withContext(Dispatchers.Default) { live.process(pixels, w, h) }
+                        if (result != null) {
+                            val target = buffers[next]?.takeIf { it.width == w && it.height == h }
+                                ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { buffers[next] = it }
+                            target.setPixels(result, 0, w, 0, 0, w, h)
+                            portraitOverlay = target
+                            next = 1 - next
+                            show(true)
+                        } else {
+                            show(false)
                         }
-                        view.setBlur(live.blurShare(System.nanoTime()))
                     }
-                    delay(PORTRAIT_TICK_MS)
+                    // Straight on to the next frame; only a short breath for the screen.
+                    delay(PORTRAIT_MIN_GAP_MS)
                 }
             }
         } finally {
             opened?.stop()
-            view.setPortrait(false)
         }
     }
     val destroyed by rememberUpdatedState(onSurfaceDestroyed)
@@ -596,11 +595,9 @@ private fun CameraPreview(
             factory = { ctx ->
                 PreviewTextureView(
                     ctx,
-                    gpu = gpu,
                     onReady = { ready(it) },
                     onDestroyed = { destroyed() },
                     onFreeze = { freeze = it?.asImageBitmap() },
-                    onFrameDrawn = { nanos, blurred -> portraitRun?.frameDrawn(nanos, blurred) },
                 ).also { textureView = it }
             },
             update = { view ->
@@ -611,6 +608,22 @@ private fun CameraPreview(
             },
             modifier = Modifier.fillMaxSize(),
         )
+        if (portraitOn) {
+            // Its own view, so the same look and enhancement as the picture beneath are drawn on it.
+            AndroidView(
+                factory = { ctx ->
+                    ImageView(ctx).apply {
+                        scaleType = ImageView.ScaleType.FIT_XY
+                        tag = PreviewFilter(this)
+                    }
+                },
+                update = { view ->
+                    view.setImageBitmap(portraitOverlay)
+                    (view.tag as PreviewFilter).update(look, enhance(), iso())
+                },
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = overlayAlpha.value },
+            )
+        }
         shownFreeze?.let {
             // Cropped, never stretched: the camera may be switching to a differently shaped picture.
             Image(
@@ -624,32 +637,22 @@ private fun CameraPreview(
 }
 
 private val FREEZE_BLUR = 12.dp
-/**
- * How often Portrait's loop checks whether the models should look again and eases the blur; the
- * GPU itself draws every camera frame.
- */
-private const val PORTRAIT_TICK_MS = 33L
+/** Pause between Portrait's frame-locked frames, so the screen and touch stay responsive. */
+private const val PORTRAIT_MIN_GAP_MS = 4L
+private const val PORTRAIT_FADE_IN_MS = 150
+private const val PORTRAIT_FADE_OUT_MS = 90
 private const val UNFREEZE_FADE_MS = 220
 
 private class PreviewTextureView(
     context: Context,
-    /** Draw through a [PreviewRenderer]; see [CameraPreview]. */
-    private val gpu: Boolean,
     private val onReady: (SurfacePreviewTarget) -> Unit,
     private val onDestroyed: () -> Unit,
     private val onFreeze: (Bitmap?) -> Unit,
-    private val onFrameDrawn: (Long, Boolean) -> Unit = { _, _ -> },
 ) : TextureView(context), TextureView.SurfaceTextureListener {
 
     private var bufferSize: PixelSize? = null
     private var surface: Surface? = null
     private val filter = PreviewFilter(this)
-
-    /** Draws every frame onto this view; null when not wanted or GL couldn't start (the camera then draws straight here). */
-    private var renderer: PreviewRenderer? = null
-    /** The surface the camera streams into: the renderer's, or this view's own. */
-    private var cameraSurface: Surface? = null
-    private var rendererFailed = false
 
     init {
         surfaceTextureListener = this
@@ -684,34 +687,16 @@ private class PreviewTextureView(
 
     fun setFilter(look: ShotLook, enhance: EnhanceParams?, iso: Int?) = filter.update(look, enhance, iso)
 
-    fun setPortrait(on: Boolean) {
-        renderer?.setPortrait(on)
-    }
-
-    fun setBlur(share: Float) {
-        renderer?.setBlur(share)
-    }
-
-    fun setSubject(mask: FloatArray, pixels: IntArray, width: Int, height: Int) {
-        renderer?.setSubject(mask, pixels, width, height)
-    }
-
-    fun clearSubject() {
-        renderer?.clearSubject()
-    }
-
-    /**
-     * A small upright copy of the next camera frame for Portrait's models (ARGB, width, height),
-     * or null while there's no live picture or no GPU drawing.
-     */
-    suspend fun grabFrame(): Triple<IntArray, Int, Int>? {
-        if (frozen) return null
-        val drawing = renderer ?: return null
-        return withTimeoutOrNull(GRAB_TIMEOUT_MS) {
-            suspendCancellableCoroutine { done ->
-                drawing.grab(PORTRAIT_LONG_SIDE) { pixels, w, h -> if (done.isActive) done.resume(Triple(pixels, w, h)) }
-            }
-        }
+    /** A small copy of the live picture for Portrait's blur, or null while there's no live picture. */
+    fun portraitFrame(): Triple<IntArray, Int, Int>? {
+        if (frozen || !isAvailable || width == 0 || height == 0) return null
+        val w = (width / PORTRAIT_SCALE).coerceAtLeast(1)
+        val h = (height / PORTRAIT_SCALE).coerceAtLeast(1)
+        val bitmap = runCatching { getBitmap(w, h) }.getOrNull() ?: return null
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        bitmap.recycle()
+        return Triple(pixels, w, h)
     }
 
     private fun freeze() {
@@ -740,28 +725,8 @@ private class PreviewTextureView(
     private fun report(texture: SurfaceTexture) {
         val size = bufferSize ?: return
         texture.setDefaultBufferSize(size.width, size.height)
-        val own = surface ?: Surface(texture).also { surface = it }
-        renderer?.resize(size)
-        if (cameraSurface == null) cameraSurface = startRenderer(own, size) ?: own
-        onReady(SurfacePreviewTarget(cameraSurface!!, size.width, size.height))
-    }
-
-    /** The GPU drawing onto [own], and the surface the camera should stream into; null to draw straight. */
-    private fun startRenderer(own: Surface, size: PixelSize): Surface? {
-        if (!gpu || rendererFailed) return null
-        val drawing = PreviewRenderer(own)
-        return runCatching { drawing.start(size) }
-            .onSuccess {
-                drawing.onFrame = onFrameDrawn
-                renderer = drawing
-            }
-            .onFailure {
-                // The picture still shows, drawn straight by the camera; only Portrait's live blur is lost.
-                DiagnosticLog.record("Preview", "GPU preview unavailable; drawing the camera straight", it)
-                rendererFailed = true
-                drawing.release()
-            }
-            .getOrNull()
+        val target = surface ?: Surface(texture).also { surface = it }
+        onReady(SurfacePreviewTarget(target, size.width, size.height))
     }
 
     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) = report(texture)
@@ -770,9 +735,6 @@ private class PreviewTextureView(
 
     override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
         onDestroyed()
-        renderer?.release()
-        renderer = null
-        cameraSurface = null
         surface?.release()
         surface = null
         return true
@@ -789,9 +751,11 @@ private class PreviewTextureView(
 
     private companion object {
         const val FREEZE_SCALE = 4
-        /** Long side of the frame Portrait's models look at. */
-        const val PORTRAIT_LONG_SIDE = 320
-        const val GRAB_TIMEOUT_MS = 1_000L
+        /**
+         * Portrait's viewfinder shows its finished frames in place of the live picture, so they
+         * are worked out at half the view's size: sharp enough to frame by, quick enough to keep up.
+         */
+        const val PORTRAIT_SCALE = 2
         const val UNFREEZE_FALLBACK_MS = 1500L
     }
 }

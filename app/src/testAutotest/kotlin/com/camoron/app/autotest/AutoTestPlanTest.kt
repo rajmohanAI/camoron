@@ -106,12 +106,11 @@ class AutoTestPlanTest {
     }
 
     @Test
-    fun `portrait checks its live blur on both cameras and a moving subject once`() {
+    fun `portrait checks its live blur on both cameras`() {
         val back = AutoTestPlan.stepsFor(LensFacing.BACK, setOf(CaptureMode.PORTRAIT), camera(LensFacing.BACK), emptyList())
         val front = AutoTestPlan.stepsFor(LensFacing.FRONT, setOf(CaptureMode.PORTRAIT), camera(LensFacing.FRONT), emptyList())
-        assertThat(back.map { it.action }).containsAtLeast(TestAction.PORTRAIT_LIVE, TestAction.PORTRAIT_MOTION)
+        assertThat(back.map { it.action }).contains(TestAction.PORTRAIT_LIVE)
         assertThat(front.map { it.action }).contains(TestAction.PORTRAIT_LIVE)
-        assertThat(front.map { it.action }).doesNotContain(TestAction.PORTRAIT_MOTION)
     }
 
     @Test

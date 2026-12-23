@@ -163,8 +163,8 @@ class BitmapPhotoProcessor @Inject constructor(
 
     // The live look runs on the shared background threads rather than the photo pool, whose low
     // priority suits finishing a photo but would make the viewfinder lag.
-    override suspend fun portraitSubject(pixels: IntArray, width: Int, height: Int, focus: ImagePoint?): FloatArray? =
-        withContext(Dispatchers.Default) { portraitBlur.previewSubject(pixels, width, height, focus) }
+    override suspend fun portraitFrame(pixels: IntArray, width: Int, height: Int, focus: ImagePoint?, strength: Float): com.camoron.domain.portrait.PortraitFrame? =
+        withContext(Dispatchers.Default) { portraitBlur.previewFrame(pixels, width, height, focus, strength) }
 
     override suspend fun developRaw(burst: RawBurst): CapturedImage {
         val preview = burst.preview

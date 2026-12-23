@@ -1,36 +1,19 @@
 package com.camoron.feature.camera
 
 /**
- * Portrait's live viewfinder. The GPU builds every frame itself (see [PreviewRenderer]): the
- * subject sharp, the background blurred, both from that same frame. This side finds the subject
- * on a small copy of a frame every so often and says how soft the background should be.
+ * Portrait's live viewfinder, frame-locked: each frame is shown only once its own subject has been
+ * found and its background blurred, from that frame's own pixels, so the cutout can never land
+ * beside the subject. The viewfinder in Portrait updates as fast as that takes.
  */
 interface LivePortrait {
     /**
-     * The subject of a small upright frame (ARGB, width, height), as a mask of the same size (1
-     * keep sharp, 0 blur), or null when there is nothing to keep sharp. One look missing the
-     * subject (a blink, a turn of the head) gives back the last mask, so the blur doesn't blink.
-     * Slow; one at a time.
+     * The finished frame for [pixels] (ARGB, [width]×[height], upright, as on screen): opaque
+     * ARGB of the same size, or null to show the plain live picture (nothing to keep sharp, or
+     * the models can't run). One at a time.
      */
-    suspend fun findSubject(pixels: IntArray, width: Int, height: Int): FloatArray?
+    suspend fun process(pixels: IntArray, width: Int, height: Int): IntArray?
 
-    /**
-     * The background blur for a frame shown at [nowNs], as a share of the picture's long side;
-     * eased towards what the subject's size calls for ([com.camoron.domain.portrait.PortraitAutoBlur]).
-     */
-    fun blurShare(nowNs: Long): Float
-
-    /**
-     * How long to wait after a [findSubject] before the next, asked on every frame: none once the
-     * user taps another subject, short while the subject moves, longer while it holds still, and
-     * a pause while a photo is being taken, so the models never compete with the shot.
-     */
-    fun findGapMs(): Long
-
-    /** A frame was drawn in [nanos]; [blurred] if it showed the blur. For the tester's report. */
-    fun frameDrawn(nanos: Long, blurred: Boolean)
-
-    /** Portrait closed or the picture went away: forget the subject. */
+    /** Portrait closed or the picture went away: start afresh next time. */
     fun stop()
 }
 

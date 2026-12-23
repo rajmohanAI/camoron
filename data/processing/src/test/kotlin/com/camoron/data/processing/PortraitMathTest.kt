@@ -95,18 +95,6 @@ class PortraitMathTest {
     }
 
     @Test
-    fun `pick subject prefers the tapped one, then the nearest, then the big central one`() {
-        val n = 20
-        val left = squares(n, intArrayOf(1, 8, 5, 12))
-        val right = squares(n, intArrayOf(12, 4, 19, 16))
-        val subjects = listOf(left, right)
-        assertThat(PortraitMath.pickSubject(subjects, n, PortraitMath.cellAt(0.15f, 0.5f, n))).isEqualTo(0)
-        assertThat(PortraitMath.pickSubject(subjects, n, PortraitMath.cellAt(0.35f, 0.5f, n))).isEqualTo(0)
-        assertThat(PortraitMath.pickSubject(subjects, n, null)).isEqualTo(1)
-        assertThat(PortraitMath.pickSubject(emptyList(), n, null)).isNull()
-    }
-
-    @Test
     fun `a tap maps into the centre crop of a taller photo shape`() {
         // A 3:4 frame cropped to 9:16 keeps the middle 75% of its width.
         val inside = PortraitMath.focusInCrop(0.5f, 0.3f, 3f / 4, 9f / 16)!!
@@ -118,19 +106,63 @@ class PortraitMathTest {
         assertThat(PortraitMath.focusInCrop(0.2f, 0.7f, 3f / 4, null)).isEqualTo(com.camoron.domain.model.ImagePoint(0.2f, 0.7f))
     }
 
+    /** Class scores (6 a cell) making every cell [cls], certain. */
+    private fun logits(n: Int, cls: (Int) -> Int) = FloatArray(n * n * 6) { i -> if (i % 6 == cls(i / 6)) 8f else 0f }
+
     @Test
-    fun `a statue the person model half sees is kept whole by its object outline`() {
+    fun `a clear face counts as a person, a few unsure "person" cells don't`() {
+        val n = 20
+        // A face block in the middle.
+        val face = logits(n) { c -> if (c % n in 8..11 && c / n in 8..11) 3 else 0 }
+        val seed = PortraitMath.faceSeed(face, n * n, 6)!!
+        assertThat(seed % n).isIn(8..11)
+        // The person model's mistake on food: "clothes" and "others", no face.
+        val burger = logits(n) { c -> if (c / n in 5..14) 4 else 0 }
+        assertThat(PortraitMath.faceSeed(burger, n * n, 6)).isNull()
+    }
+
+    @Test
+    fun `the kept subject is the object under the point, with the person there`() {
         val n = 10
-        // The "person" is just the statue's face; the object finder sees the whole statue.
-        val face = FloatArray(n * n) { i -> if (i % n in 4..5 && i / n in 4..5) 0.8f else 0f }
-        val statue = FloatArray(n * n) { i -> if (i % n in 3..6 && i / n in 1..8) 0.9f else 0f }
-        val lamp = FloatArray(n * n) { i -> if (i % n == 0 && i / n in 0..3) 0.9f else 0f }
-        val merged = PortraitMath.withOverlapping(face, listOf(statue, lamp))
-        assertThat(merged[1 * n + 3]).isEqualTo(0.9f)
-        assertThat(merged[4 * n + 4]).isEqualTo(0.9f)
-        // Something elsewhere in the room doesn't join in.
-        assertThat(merged[0]).isEqualTo(0f)
-        // Nothing overlapping: the people as they were.
-        assertThat(PortraitMath.withOverlapping(face, listOf(lamp))).isSameInstanceAs(face)
+        val touch = FloatArray(n * n) { i -> if (i % n in 3..6 && i / n in 2..8) 0.9f else 0f }
+        val elsewhere = FloatArray(n * n) { i -> if (i % n == 0 && i / n in 0..2) 1f else 0f }
+        val objects = FloatArray(n * n) { maxOf(touch[it], elsewhere[it]) }
+        val seed = 5 * n + 4
+        val keep = PortraitMath.chooseKeep(objects, null, n, seed, 0.01f)!!
+        assertThat(keep[seed]).isEqualTo(0.9f)
+        // A separate patch elsewhere is never kept.
+        assertThat(keep[0]).isEqualTo(0f)
+        // The person's hair above the object outline comes along.
+        val person = FloatArray(n * n) { i -> if (i % n in 3..6 && i / n in 1..8) 0.95f else 0f }
+        val withPerson = PortraitMath.chooseKeep(objects, person, n, seed, 0.01f)!!
+        assertThat(withPerson[1 * n + 4]).isEqualTo(0.95f)
+        // Too small, or nearly the whole frame: nothing to blur round.
+        assertThat(PortraitMath.chooseKeep(objects, null, n, seed, 0.5f)).isNull()
+        assertThat(PortraitMath.chooseKeep(FloatArray(n * n) { 1f }, null, n, seed, 0.01f)).isNull()
+    }
+
+    @Test
+    fun `shrinking a grid averages its blocks`() {
+        val grid = FloatArray(16) { if (it % 4 < 2 && it / 4 < 2) 1f else 0f }
+        assertThat(PortraitMath.shrinkGrid(grid, 4, 2).toList()).containsExactly(1f, 0f, 0f, 0f).inOrder()
+    }
+
+    @Test
+    fun `a finished frame keeps the subject's own pixels and blurs only the background`() {
+        val w = 40
+        val h = 30
+        // Stripes everywhere; the subject is the middle block.
+        val pixels = IntArray(w * h) { i -> if ((i % w) % 2 == 0) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() }
+        val n = 10
+        val keep = FloatArray(n * n) { i -> if (i % n in 3..6 && i / n in 3..6) 1f else 0f }
+        val (out, coverage) = PortraitMath.finishFrame(pixels, w, h, keep, n, 1f)
+        assertThat(out).hasLength(w * h)
+        // Inside the subject the stripes are untouched.
+        assertThat(out[15 * w + 20]).isEqualTo(pixels[15 * w + 20])
+        assertThat(out[15 * w + 21]).isEqualTo(pixels[15 * w + 21])
+        // In the corner they are blurred to grey.
+        val corner = (out[2 * w + 2] shr 16) and 0xFF
+        assertThat(corner).isIn(60..230)
+        assertThat(coverage).isWithin(0.08f).of(0.16f)
     }
 }
