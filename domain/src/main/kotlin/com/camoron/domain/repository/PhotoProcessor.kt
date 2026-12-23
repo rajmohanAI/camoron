@@ -42,11 +42,10 @@ interface PhotoProcessor {
     ): CapturedImage?
 
     /**
-     * Portrait's live look, slow half: the subject of [pixels] ([width]×[height] ARGB, upright, as
-     * on screen) as a mask of the same size (1 keep sharp, 0 blur). [focus] is where the user
-     * tapped, to keep the subject there sharp. Null when there is nothing to keep sharp. Takes the
-     * models a moment; the GPU snaps the mask to each new frame's edges (see
-     * [com.camoron.domain.portrait.PortraitMatte]).
+     * One frame of Portrait's live viewfinder: [pixels] ([width]×[height] ARGB, upright, as on
+     * screen) with the subject sharp and the background blurred by [strength] (as for the photo:
+     * 1 is about f/1.8), worked out from these same pixels. [focus] is where the user tapped.
+     * Null when there is nothing to keep sharp.
      */
-    suspend fun portraitSubject(pixels: IntArray, width: Int, height: Int, focus: ImagePoint? = null): FloatArray? = null
+    suspend fun portraitFrame(pixels: IntArray, width: Int, height: Int, focus: ImagePoint?, strength: Float): com.camoron.domain.portrait.PortraitFrame? = null
 }

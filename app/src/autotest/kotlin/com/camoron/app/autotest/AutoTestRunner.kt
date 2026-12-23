@@ -11,7 +11,6 @@ import com.camoron.domain.model.ScanMath
 import com.camoron.domain.model.ScanSet
 import com.camoron.domain.model.ScanShot
 import com.camoron.domain.model.VideoResolution
-import com.camoron.domain.portrait.PortraitMotionCheck
 import com.camoron.domain.model.WhiteBalance
 import com.camoron.domain.repository.ObjectScanner
 import com.camoron.domain.repository.ScanBuildException
@@ -150,7 +149,6 @@ class AutoTestRunner(
                         TestAction.MODEL_3D -> buildModel(step)
                         TestAction.MODE_WHEEL -> turnWheel()
                         TestAction.PORTRAIT_LIVE -> watchPortrait()
-                        TestAction.PORTRAIT_MOTION -> portraitMotion()
                     }
                     status = outcome.first
                     message = outcome.second
@@ -371,37 +369,9 @@ class AutoTestRunner(
         val finding = "subject found in ${s.found} of ${s.finds} looks (%.1f a second), %.0f ms each".format(java.util.Locale.US, looksPerSecond, s.avgFindMs)
         return when {
             s.found == 0 -> Triple(StepStatus.INFO, "Nobody in view, so nothing to keep sharp ($speed; ${s.finds} looks, %.0f ms each). Stand in front of the phone for a full check".format(java.util.Locale.US, s.avgFindMs), null)
-            s.fps < PORTRAIT_MIN_FPS -> Triple(StepStatus.FAIL, "Too slow to follow a moving subject: $speed; $finding", null)
+            s.fps < PORTRAIT_MIN_FPS -> Triple(StepStatus.FAIL, "Portrait viewfinder too jerky: $speed; $finding", null)
             s.fps < PORTRAIT_GOOD_FPS -> Triple(StepStatus.INFO, "Works but below ${PORTRAIT_GOOD_FPS.toInt()} fps: $speed; $finding", null)
             else -> Triple(StepStatus.PASS, "Live blur at $speed; $finding", null)
-        }
-    }
-
-    /**
-     * Portrait's edge check, run on this phone's processor: a made-up subject in front of a busy
-     * room, its mask made small and late as the models' are, turned into the full-size matte the
-     * GPU uses ([com.camoron.domain.portrait.PortraitMatte]); still, then with grain and a shaking
-     * hand, then moving. Fails if the edge would cut into the subject or leave background sharp
-     * round it (the sharp blocks of Raja's samples, 22 Dec 2026).
-     */
-    private suspend fun portraitMotion(): Triple<StepStatus, String, String?> {
-        val (still, real, moving) = withContext(kotlinx.coroutines.Dispatchers.Default) {
-            Triple(
-                PortraitMotionCheck.run(),
-                PortraitMotionCheck.run(noise = 0.03f, shake = 2f),
-                PortraitMotionCheck.run(speed = 2f),
-            )
-        }
-        fun describe(r: PortraitMotionCheck.Result) = "%.1f%% of the subject blurred at worst (%.1f%% with the mask just stretched), %.1f%% of the background left sharp (%.1f%% stretched)".format(
-            java.util.Locale.US, r.croppedSubject * 100, r.croppedStretched * 100, r.sharpBackground * 100, r.sharpStretched * 100,
-        )
-        val summary = "still: ${describe(still)}; grain and shake: ${describe(real)}; moving: ${describe(moving)}; %.0f ms a frame on the processor (the GPU does it per frame)".format(java.util.Locale.US, still.matteMs)
-        return when {
-            listOf(still, real).any { it.croppedSubject > PORTRAIT_MAX_CROPPED } || moving.croppedSubject > PORTRAIT_MAX_CROPPED_MOVING ->
-                Triple(StepStatus.FAIL, "Cut into the subject: $summary", null)
-            listOf(still, real, moving).any { it.sharpBackground > PORTRAIT_MAX_SHARP_BACKGROUND } ->
-                Triple(StepStatus.FAIL, "Left background sharp round the subject: $summary", null)
-            else -> Triple(StepStatus.PASS, "Clean subject edge: $summary", null)
         }
     }
 
@@ -640,7 +610,6 @@ class AutoTestRunner(
         TestAction.MODEL_3D -> AutoTestPlan.MODEL_SHOTS * (photoTimeout(step) + OPEN_TIMEOUT_MS) + MODEL_BUILD_TIMEOUT_MS + SAVE_TIMEOUT_MS
         TestAction.MODE_WHEEL -> (CaptureMode.entries.size + 2) * (OPEN_TIMEOUT_MS + SETTING_TIMEOUT_MS)
         TestAction.PORTRAIT_LIVE -> PORTRAIT_WATCH_MS + 2 * OPEN_TIMEOUT_MS
-        TestAction.PORTRAIT_MOTION -> PORTRAIT_MOTION_BUDGET_MS + 2 * OPEN_TIMEOUT_MS
     }
 
     private fun photoTimeout(step: TestStep): Long = when {
@@ -660,16 +629,12 @@ class AutoTestRunner(
         const val THIRD_STOP = 0.34
         const val PANORAMA_HOLD_MS = 3_000L
         const val PORTRAIT_WATCH_MS = 4_000L
-        const val PORTRAIT_MOTION_BUDGET_MS = 30_000L
-        /** Below this the blur visibly trails a moving subject. */
-        const val PORTRAIT_MIN_FPS = 12f
-        const val PORTRAIT_GOOD_FPS = 20f
-        /** Share of a still subject the edge may blur (the unit tests hold it under 1% and 3%). */
-        const val PORTRAIT_MAX_CROPPED = 0.03f
-        /** The same for a subject that moved since its mask. */
-        const val PORTRAIT_MAX_CROPPED_MOVING = 0.06f
-        /** Share of the background that may stay sharp round the subject. */
-        const val PORTRAIT_MAX_SHARP_BACKGROUND = 0.02f
+        /**
+         * Portrait's viewfinder is frame-locked (each frame waits for its own blur), so its frame
+         * rate is how fast this phone works a frame out: below this it looks jerky.
+         */
+        const val PORTRAIT_MIN_FPS = 6f
+        const val PORTRAIT_GOOD_FPS = 12f
         const val MAX_CYCLES = 5
         const val ESTIMATED_STEPS_PER_SIDE = 20
         const val MODEL_BUILD_TIMEOUT_MS = 180_000L

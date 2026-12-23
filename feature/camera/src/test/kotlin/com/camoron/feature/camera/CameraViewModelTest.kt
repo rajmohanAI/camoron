@@ -103,12 +103,14 @@ class CameraViewModelTest {
             return frames.first()
         }
         val subjectFocus = mutableListOf<com.camoron.domain.model.ImagePoint?>()
+        val previewStrengths = mutableListOf<Float>()
         var nobodyInView = false
-        override suspend fun portraitSubject(pixels: IntArray, width: Int, height: Int, focus: com.camoron.domain.model.ImagePoint?): FloatArray? {
+        override suspend fun portraitFrame(pixels: IntArray, width: Int, height: Int, focus: com.camoron.domain.model.ImagePoint?, strength: Float): com.camoron.domain.portrait.PortraitFrame? {
             subjectFocus += focus
+            previewStrengths += strength
             if (nobodyInView) return null
-            // The left half of the frame is the subject.
-            return FloatArray(width * height) { if (it % width < width / 2) 1f else 0f }
+            // The left half of the frame is the subject; the "blurred" frame is the input inverted.
+            return com.camoron.domain.portrait.PortraitFrame(IntArray(width * height) { pixels[it].inv() }, 0.5f)
         }
         val developed = mutableListOf<Int>()
         override suspend fun developRaw(burst: RawBurst): CapturedImage {
@@ -434,62 +436,83 @@ class CameraViewModelTest {
     }
 
     @Test
+    fun `each live portrait frame is worked out from its own pixels`() = runTest {
+        val vm = viewModel()
+        vm.setMode(CaptureMode.PORTRAIT)
+        val frame = IntArray(8 * 8) { it }
+        val shown = vm.livePortrait.process(frame, 8, 8)
+        assertThat(shown).isEqualTo(IntArray(64) { it.inv() })
+        val next = IntArray(8 * 8) { it * 3 }
+        assertThat(vm.livePortrait.process(next, 8, 8)).isEqualTo(IntArray(64) { (it * 3).inv() })
+        val stats = vm.portraitStats()
+        assertThat(stats.frames).isEqualTo(2)
+        assertThat(stats.blurred).isEqualTo(2)
+    }
+
+    @Test
     fun `the portrait preview starts at the usual blur and eases from there`() = runTest {
         val vm = viewModel()
         vm.setMode(CaptureMode.PORTRAIT)
-        val frame = IntArray(8 * 8) { if (it % 8 < 4) 0xFF202020.toInt() else 0xFFC0C0C0.toInt() }
-        assertThat(vm.livePortrait.findSubject(frame, 8, 8)).hasLength(64)
-        // From the usual f/1.8 the blur glides towards f/1.4 (the subject fills half the frame),
+        val frame = IntArray(8 * 8)
+        repeat(4) { vm.livePortrait.process(frame, 8, 8) }
+        // From the usual f/1.8 (strength 1) towards f/1.4 (the subject fills half the frame),
         // never past it and never back.
-        val usual = PreviewRenderer.BLUR_SHARE
-        val shares = listOf(0L, 33L, 66L, 2_000L).map { vm.livePortrait.blurShare(1_000_000_000L + it * 1_000_000L) }
-        assertThat(shares.first()).isWithin(1e-6f).of(usual)
-        assertThat(shares).isInOrder()
-        shares.forEach { assertThat(it).isIn(com.google.common.collect.Range.closed(usual - 1e-6f, usual * 1.8f / 1.4f + 1e-5f)) }
-        assertThat(shares.last()).isWithin(1e-4f).of(usual * 1.8f / 1.4f)
-        vm.livePortrait.frameDrawn(1_000_000L, blurred = false)
-        vm.livePortrait.frameDrawn(1_000_000L, blurred = true)
-        val stats = vm.portraitStats()
-        assertThat(stats.frames).isEqualTo(2)
-        assertThat(stats.blurred).isEqualTo(1)
-        assertThat(stats.found).isEqualTo(1)
+        val strengths = processor.previewStrengths
+        assertThat(strengths.first()).isWithin(1e-4f).of(1f)
+        assertThat(strengths).isInOrder()
+        strengths.forEach { assertThat(it).isIn(com.google.common.collect.Range.closed(1f - 1e-4f, 1.8f / 1.4f + 1e-4f)) }
     }
 
     @Test
-    fun `the live subject is looked for now and then, at once after a tap`() = runTest {
+    fun `a tap in portrait picks the live subject`() = runTest {
         val vm = viewModel()
         vm.setMode(CaptureMode.PORTRAIT)
-        val frame = IntArray(8 * 8) { if (it % 8 < 4) 0xFF202020.toInt() else 0xFFC0C0C0.toInt() }
-        vm.livePortrait.findSubject(frame, 8, 8)
-        // A still subject: the models rest between looks rather than running back to back.
-        assertThat(vm.livePortrait.findGapMs()).isAtLeast(300L)
         vm.focusAt(0.7f, 0.5f)
-        assertThat(vm.livePortrait.findGapMs()).isEqualTo(0L)
-        vm.livePortrait.findSubject(frame, 8, 8)
-        assertThat(vm.livePortrait.findGapMs()).isAtLeast(300L)
+        vm.livePortrait.process(IntArray(64), 8, 8)
+        assertThat(processor.subjectFocus.last()).isEqualTo(com.camoron.domain.model.ImagePoint(0.7f, 0.5f))
     }
 
     @Test
-    fun `one look that finds nobody keeps the blur on the subject`() = runTest {
+    fun `one frame that finds nobody shows the last finished frame once more`() = runTest {
         val vm = viewModel()
         vm.setMode(CaptureMode.PORTRAIT)
-        val frame = IntArray(8 * 8) { if (it % 8 < 4) 0xFF202020.toInt() else 0xFFC0C0C0.toInt() }
-        val first = vm.livePortrait.findSubject(frame, 8, 8)
+        val frame = IntArray(8 * 8) { it }
+        val first = vm.livePortrait.process(frame, 8, 8)
         processor.nobodyInView = true
-        assertThat(vm.livePortrait.findSubject(frame, 8, 8)).isSameInstanceAs(first)
-        assertThat(vm.livePortrait.findSubject(frame, 8, 8)).isNull()
+        assertThat(vm.livePortrait.process(frame, 8, 8)).isSameInstanceAs(first)
+        assertThat(vm.livePortrait.process(frame, 8, 8)).isNull()
     }
 
     @Test
-    fun `leaving portrait forgets the subject`() = runTest {
+    fun `leaving portrait forgets the last frame`() = runTest {
         val vm = viewModel()
         vm.setMode(CaptureMode.PORTRAIT)
-        val frame = IntArray(8 * 8) { if (it % 8 < 4) 0xFF202020.toInt() else 0xFFC0C0C0.toInt() }
-        vm.livePortrait.findSubject(frame, 8, 8)
+        vm.livePortrait.process(IntArray(64), 8, 8)
         vm.livePortrait.stop()
         processor.nobodyInView = true
-        // Nothing is held over from before: the first miss already means nobody.
-        assertThat(vm.livePortrait.findSubject(frame, 8, 8)).isNull()
+        assertThat(vm.livePortrait.process(IntArray(64), 8, 8)).isNull()
+    }
+
+    @Test
+    fun `portrait uses the phone's own bokeh mode where it has one`() = runTest {
+        controller.all = listOf(back.copy(extensions = setOf(CameraExtension.BOKEH)), front)
+        val vm = viewModel()
+        vm.onSurfaceReady(Target(1440, 1080))
+        assertThat(controller.openedWithExtension.last()).isNull()
+        vm.setMode(CaptureMode.PORTRAIT)
+        assertThat(controller.openedWithExtension.last()).isEqualTo(CameraExtension.BOKEH)
+        assertThat(vm.uiState.value.softwarePortrait).isFalse()
+        vm.setMode(CaptureMode.PHOTO)
+        assertThat(controller.openedWithExtension.last()).isNull()
+    }
+
+    @Test
+    fun `portrait works the blur out itself on a phone without a bokeh mode`() = runTest {
+        val vm = viewModel()
+        vm.onSurfaceReady(Target(1440, 1080))
+        vm.setMode(CaptureMode.PORTRAIT)
+        assertThat(controller.openedWithExtension.last()).isNull()
+        assertThat(vm.uiState.value.softwarePortrait).isTrue()
     }
 
     @Test

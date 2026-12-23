@@ -28,8 +28,6 @@ enum class TestAction {
     MODE_WHEEL,
     /** Watches Portrait's live blur for a few seconds and reports its speed and whether it found a subject. */
     PORTRAIT_LIVE,
-    /** Runs Portrait's edge check (a simulated subject, still, shaken and moving) on this phone. */
-    PORTRAIT_MOTION,
 
     /** 3D Scanner: takes [AutoTestPlan.MODEL_SHOTS] photos and builds a 3D model from them. */
     MODEL_3D,
@@ -153,7 +151,6 @@ object AutoTestPlan {
                     add(mode, "", "$name (automatic blur)")
                     add(mode, "-live", "$name live blur speed", TestAction.PORTRAIT_LIVE)
                     // The same on either camera: once is enough.
-                    if (back) add(mode, "-motion", "$name blur on a moving subject (simulated)", TestAction.PORTRAIT_MOTION)
                 }
                 CaptureMode.PRO -> {
                     add(mode, "", "$name, Auto")

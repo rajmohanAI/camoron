@@ -32,6 +32,12 @@ class PortraitAutoBlur {
         target = apertureFor(coverage(mask, size))
     }
 
+    /** A fresh subject that fills [coverage] of the frame (0 to 1): aim for the blur it calls for. */
+    @Synchronized
+    fun onCoverage(coverage: Float) {
+        target = apertureFor(coverage)
+    }
+
     /** Moves the blur a little towards its aim for a frame shown at [nowNs]; returns the f-number. */
     @Synchronized
     fun step(nowNs: Long): Float {

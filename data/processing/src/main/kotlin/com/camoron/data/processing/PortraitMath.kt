@@ -92,6 +92,125 @@ internal object PortraitMath {
         }
     }
 
+    /**
+     * The cell (index on the n×n grid) of the most certain face in the person model's [logits]
+     * ([cells] cells of [classes] scores; face skin is class 3), or null unless there clearly is
+     * a face. The person model also answers "person" for burgers, fruit, cats and keyboards
+     * (tested Dec 2026: a third of a burger photo); a confident face is what it never invents.
+     */
+    fun faceSeed(logits: FloatArray, cells: Int, classes: Int): Int? {
+        var faceCells = 0
+        var best = -1
+        var bestP = 0f
+        for (i in 0 until cells) {
+            val base = i * classes
+            var top = logits[base]
+            var arg = 0
+            for (k in 1 until classes) if (logits[base + k] > top) { top = logits[base + k]; arg = k }
+            if (arg == FACE_CLASS) faceCells++
+            var total = 0f
+            for (k in 0 until classes) total += kotlin.math.exp(logits[base + k] - top)
+            val face = kotlin.math.exp(logits[base + FACE_CLASS] - top) / total
+            if (face > bestP) { bestP = face; best = i }
+        }
+        return best.takeIf { faceCells >= cells * MIN_FACE_SHARE && bestP >= MIN_FACE_CONFIDENCE }
+    }
+
+    /** [grid] (from×from) averaged down to to×to, [from] a multiple of [to]. */
+    fun shrinkGrid(grid: FloatArray, from: Int, to: Int): FloatArray {
+        val k = from / to
+        val norm = 1f / (k * k)
+        return FloatArray(to * to) { i ->
+            val x0 = (i % to) * k
+            val y0 = (i / to) * k
+            var sum = 0f
+            for (dy in 0 until k) for (dx in 0 until k) sum += grid[(y0 + dy) * from + x0 + dx]
+            sum * norm
+        }
+    }
+
+    /**
+     * What to keep sharp (n×n, 0 to 1) or null: the object the tap-to-select model ([touch])
+     * found under [seed] (a cell index: the tap, else the face, else the middle), joined with the
+     * person under it when the person model is sure there is one ([person], whose hair and
+     * clothes edges it draws well). Null when that covers less than [minCoverage] or nearly all
+     * of the frame.
+     */
+    fun chooseKeep(touch: FloatArray, person: FloatArray?, n: Int, seed: Int, minCoverage: Float): FloatArray? {
+        var keep = isolate(touch, n, seed)
+        if (person != null && person[seed] > 0.5f) {
+            val body = isolate(person, n, seed)
+            val joined = FloatArray(n * n) { maxOf(keep[it], body[it]) }
+            keep = isolate(joined, n, seed)
+        }
+        val share = coverage(keep)
+        return keep.takeIf { share >= minCoverage && share <= MAX_COVERAGE }
+    }
+
+    /**
+     * One finished Portrait viewfinder frame: [pixels] ([w]×[h] ARGB) with what [keep] (the n×n
+     * grid over them) marks kept sharp, its edge snapped to these pixels, and the rest blurred by
+     * [strength] (1 about f/1.8), all from these same pixels. Returns the new pixels and how much
+     * of the frame the subject covers. The photo is made the same way, larger.
+     */
+    fun finishFrame(pixels: IntArray, w: Int, h: Int, keep: FloatArray, n: Int, strength: Float): Pair<IntArray, Float> {
+        val guide = FloatArray(w * h) { i ->
+            val c = pixels[i]
+            (0.299f * ((c shr 16) and 0xFF) + 0.587f * ((c shr 8) and 0xFF) + 0.114f * (c and 0xFF)) / 255f
+        }
+        val mask = refineMask(keep, n, guide, w, h)
+        // The background is blurred at half size, which a blur doesn't show.
+        val hw = (w + 1) / 2
+        val hh = (h + 1) / 2
+        val planes = Array(3) { FloatArray(hw * hh) }
+        val weights = FloatArray(hw * hh)
+        for (y in 0 until hh) for (x in 0 until hw) {
+            var r = 0f
+            var g = 0f
+            var b = 0f
+            var m = 0f
+            var count = 0
+            for (dy in 0..1) for (dx in 0..1) {
+                val sx = 2 * x + dx
+                val sy = 2 * y + dy
+                if (sx >= w || sy >= h) continue
+                val c = pixels[sy * w + sx]
+                r += LINEAR_TABLE[(c shr 16) and 0xFF]
+                g += LINEAR_TABLE[(c shr 8) and 0xFF]
+                b += LINEAR_TABLE[c and 0xFF]
+                m += mask[sy * w + sx]
+                count++
+            }
+            val j = y * hw + x
+            planes[0][j] = r / count
+            planes[1][j] = g / count
+            planes[2][j] = b / count
+            weights[j] = m / count
+        }
+        val radius = max(1, (max(hw, hh) * BLUR_RADIUS * strength).roundToInt())
+        val blurred = blurBackground(planes, weights, hw, hh, radius)
+        val out = IntArray(w * h)
+        for (y in 0 until h) {
+            val fy = (y + 0.5f) / 2f - 0.5f
+            for (x in 0 until w) {
+                val i = y * w + x
+                val c = pixels[i]
+                val m = mask[i]
+                if (m >= KEEP) {
+                    out[i] = c
+                    continue
+                }
+                val keepShare = m.coerceAtLeast(0f)
+                val fx = (x + 0.5f) / 2f - 0.5f
+                val r = LINEAR_TABLE[(c shr 16) and 0xFF] * keepShare + bilinear(blurred[0], hw, hh, fx, fy) * (1 - keepShare)
+                val g = LINEAR_TABLE[(c shr 8) and 0xFF] * keepShare + bilinear(blurred[1], hw, hh, fx, fy) * (1 - keepShare)
+                val b = LINEAR_TABLE[c and 0xFF] * keepShare + bilinear(blurred[2], hw, hh, fx, fy) * (1 - keepShare)
+                out[i] = (c and 0xFF000000.toInt()) or (toSrgb(r) shl 16) or (toSrgb(g) shl 8) or toSrgb(b)
+            }
+        }
+        return out to coverage(mask)
+    }
+
     /** Three box blurs of radius r/√3 each come close to a smooth, round lens blur of radius r. */
     private fun repeatBlur(src: FloatArray, w: Int, h: Int, radius: Int): FloatArray {
         val r = max(1, (radius / 1.732f).roundToInt())
@@ -207,64 +326,6 @@ internal object PortraitMath {
     }
 
     /**
-     * [people] (n×n person probability) joined with every one of [objects] that overlaps at least
-     * half of them, or [people] itself when none does. The person model also answers, weakly and
-     * in patches, for things that only look like people (a statue's face, Raja's sample from Dec
-     * 2026): the object it is part of fills in the rest, so the whole statue stays sharp. A real
-     * person's own object outline adds what they hold.
-     */
-    fun withOverlapping(people: FloatArray, objects: List<FloatArray>): FloatArray {
-        var personCells = 0
-        for (v in people) if (v > 0.5f) personCells++
-        if (personCells == 0) return people
-        var merged: FloatArray? = null
-        for (obj in objects) {
-            if (obj.size != people.size) continue
-            var shared = 0
-            for (i in people.indices) if (people[i] > 0.5f && obj[i] > 0.5f) shared++
-            if (shared * 2 < personCells) continue
-            val into = merged ?: people.copyOf().also { merged = it }
-            for (i in into.indices) if (obj[i] > into[i]) into[i] = obj[i]
-        }
-        return merged ?: people
-    }
-
-    /**
-     * Which of [subjects] (each n×n, 0 to 1) to keep: the one under [seed] if any covers it, else
-     * the one nearest to it; with no seed, the biggest, favouring the middle of the frame.
-     */
-    fun pickSubject(subjects: List<FloatArray>, n: Int, seed: Int?): Int? {
-        if (subjects.isEmpty()) return null
-        if (seed != null) {
-            subjects.indices.firstOrNull { subjects[it][seed] > 0.5f }?.let { return it }
-            val sx = seed % n
-            val sy = seed / n
-            return subjects.indices.minBy { k -> nearest(subjects[k], n, sx, sy) }
-        }
-        return subjects.indices.maxBy { k ->
-            var score = 0f
-            val m = subjects[k]
-            for (i in m.indices) if (m[i] > 0.5f) {
-                val dx = (i % n + 0.5f) / n - 0.5f
-                val dy = (i / n + 0.5f) / n - 0.5f
-                score += 1f - (dx * dx + dy * dy)
-            }
-            score
-        }
-    }
-
-    /** Squared distance in cells from ([x], [y]) to the nearest solid cell of [mask]. */
-    private fun nearest(mask: FloatArray, n: Int, x: Int, y: Int): Int {
-        var best = Int.MAX_VALUE
-        for (i in mask.indices) if (mask[i] > 0.5f) {
-            val dx = i % n - x
-            val dy = i / n - y
-            best = minOf(best, dx * dx + dy * dy)
-        }
-        return best
-    }
-
-    /**
      * Where a tap at ([x], [y]) on the camera's whole upright frame (width over height
      * [fullAspect]) lands in the photo once it is centre-cropped to [cropAspect] (width over
      * height; null for no crop). Null when the tap lies outside what the photo keeps.
@@ -316,6 +377,17 @@ internal object PortraitMath {
     private const val EDGE_LOW = 0.3f
     private const val EDGE_HIGH = 0.7f
     private const val MIN_WEIGHT = 1e-3f
+    /** Blur radius as a fraction of the picture's long side, roughly an f/1.8 portrait lens. */
+    const val BLUR_RADIUS = 0.012f
+    /** Mask values from here up count as fully sharp, and the pixel is left untouched. */
+    const val KEEP = 0.998f
+    /** A subject filling nearly the whole frame is the scene itself, with nothing behind it to blur. */
+    const val MAX_COVERAGE = 0.92f
+    /** The person model's face-skin class. */
+    private const val FACE_CLASS = 3
+    /** Share of the frame that must be face, and how sure of it the model must be, to count as a person. */
+    private const val MIN_FACE_SHARE = 0.002f
+    private const val MIN_FACE_CONFIDENCE = 0.85f
     /** Cells around the kept subject whose soft edge values survive [isolate]. */
     private const val RIM = 2
 }

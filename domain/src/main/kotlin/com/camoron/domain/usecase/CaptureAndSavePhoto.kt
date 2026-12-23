@@ -26,9 +26,9 @@ class CaptureAndSavePhoto @Inject constructor(
     /** One photo is processed and saved at a time, so quick shots don't pile up full-size images in memory. */
     private val saving = Mutex()
 
-    /** Portrait's live viewfinder subject; see [PhotoProcessor.portraitSubject]. */
-    suspend fun portraitSubject(pixels: IntArray, width: Int, height: Int, focus: ImagePoint? = null): FloatArray? =
-        processor.portraitSubject(pixels, width, height, focus)
+    /** One frame of Portrait's live viewfinder; see [PhotoProcessor.portraitFrame]. */
+    suspend fun portraitFrame(pixels: IntArray, width: Int, height: Int, focus: ImagePoint?, strength: Float): com.camoron.domain.portrait.PortraitFrame? =
+        processor.portraitFrame(pixels, width, height, focus, strength)
 
     /**
      * Returns the gallery URI of the JPEG; the DNG, if any, is saved alongside it untouched (RAW keeps
