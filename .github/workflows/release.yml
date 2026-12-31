@@ -101,7 +101,11 @@ jobs:
       - name: Check the bundle is signed with the upload key
         run: |
           aab=app/build/outputs/bundle/release/app-release.aab
-          jarsigner -verify -strict "$aab" > /dev/null
+          # Not -strict: that also fails on self-signed or short-lived certificates, which Android accepts.
+          if ! jarsigner -verify "$aab" | grep -q "^jar verified"; then
+            echo "::error::The bundle is unsigned or its signature doesn't verify."
+            exit 1
+          fi
           cert=$(keytool -printcert -jarfile "$aab")
           if echo "$cert" | grep -q "CN=Android Debug"; then
             echo "::error::The bundle is signed with the debug key, not the upload key."
