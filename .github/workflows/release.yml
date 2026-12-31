@@ -15,6 +15,13 @@ on:
         required: false
   push:
     tags: ["v*"]
+  # Pull requests that touch the release setup run this workflow with a throwaway key, so the
+  # signing steps are known to work before the first real release.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - app/build.gradle.kts
+      - app/proguard-rules.pro
 
 concurrency:
   group: release-${{ github.ref }}
@@ -43,16 +50,31 @@ jobs:
           KEY_ALIAS: ${{ secrets.CAMORON_UPLOAD_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.CAMORON_UPLOAD_KEY_PASSWORD }}
         run: |
-          missing=""
-          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            [ -n "${!name}" ] || missing="$missing $name"
-          done
-          if [ -n "$missing" ]; then
-            echo "::error::Upload key secrets are not set:$missing. See docs/release-signing.md."
-            exit 1
+          store="$RUNNER_TEMP/upload.jks"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            # Throwaway key that exists only in this run; nothing built with it is uploaded anywhere.
+            STORE_PASSWORD=$(openssl rand -hex 16); KEY_PASSWORD="$STORE_PASSWORD"; KEY_ALIAS=throwaway
+            keytool -genkeypair -keystore "$store" -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 1 \
+              -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" -dname "CN=Camoron CI throwaway" -noprompt
+          else
+            missing=""
+            for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+              [ -n "${!name}" ] || missing="$missing $name"
+            done
+            if [ -n "$missing" ]; then
+              echo "::error::Upload key secrets are not set:$missing. See docs/release-signing.md."
+              exit 1
+            fi
+            echo "$KEYSTORE_BASE64" | base64 -d > "$store"
           fi
-          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
-          echo "CAMORON_UPLOAD_STORE_FILE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+          echo "::add-mask::$STORE_PASSWORD"
+          echo "::add-mask::$KEY_PASSWORD"
+          {
+            echo "CAMORON_UPLOAD_STORE_FILE=$store"
+            echo "CAMORON_UPLOAD_STORE_PASSWORD=$STORE_PASSWORD"
+            echo "CAMORON_UPLOAD_KEY_ALIAS=$KEY_ALIAS"
+            echo "CAMORON_UPLOAD_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
 
       - name: Version
         env:
@@ -68,13 +90,10 @@ jobs:
           echo "Version name: ${name:-0.1.$code}, version code: $code" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Unit tests
+        if: github.event_name != 'pull_request'
         run: ./gradlew testDebugUnitTest :domain:test :engine:test --stacktrace
 
       - name: Build signed bundle
-        env:
-          CAMORON_UPLOAD_STORE_PASSWORD: ${{ secrets.CAMORON_UPLOAD_STORE_PASSWORD }}
-          CAMORON_UPLOAD_KEY_ALIAS: ${{ secrets.CAMORON_UPLOAD_KEY_ALIAS }}
-          CAMORON_UPLOAD_KEY_PASSWORD: ${{ secrets.CAMORON_UPLOAD_KEY_PASSWORD }}
         run: ./gradlew :app:bundleRelease --stacktrace
 
       # Fails if the bundle is unsigned or signed with the shared debug key, and shows the upload
@@ -93,10 +112,6 @@ jobs:
       # A universal APK made from the same bundle and key, to try the minified release on a phone
       # before uploading. bundletool is Google's tool that Play itself uses to make APKs from bundles.
       - name: Make a universal APK from the bundle
-        env:
-          CAMORON_UPLOAD_STORE_PASSWORD: ${{ secrets.CAMORON_UPLOAD_STORE_PASSWORD }}
-          CAMORON_UPLOAD_KEY_ALIAS: ${{ secrets.CAMORON_UPLOAD_KEY_ALIAS }}
-          CAMORON_UPLOAD_KEY_PASSWORD: ${{ secrets.CAMORON_UPLOAD_KEY_PASSWORD }}
         run: |
           curl -sSLo "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
           java -jar "$RUNNER_TEMP/bundletool.jar" build-apks --mode=universal \
@@ -115,6 +130,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/upload.jks"
 
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           name: camoron-release-${{ env.CAMORON_VERSION_CODE }}
           path: dist/
