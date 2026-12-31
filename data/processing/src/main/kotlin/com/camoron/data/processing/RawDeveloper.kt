@@ -57,6 +57,8 @@ internal class RawDeveloper(private val burst: RawBurst) {
                 used++
             }
         }
+        // The tester's report reads this line to check how many frames a burst really merged.
+        DiagnosticLog.info(TAG, "Merged $used of ${burst.frames.size} RAW frames (reference ${reference + 1})")
         val merged = merge.result()
         DiagnosticLog.timed(TAG, "Cleaning the merged frame") {
             RawDenoise.apply(merged, width, height, range, noiseScale, noiseOffset, used)
