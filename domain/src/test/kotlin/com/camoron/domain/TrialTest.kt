@@ -52,7 +52,7 @@ class TrialTest {
         val repo = object : TrialRepository {
             override val trialStartedAtMillis = flowOf(start)
         }
-        val status = ObserveTrial(repo) { start + 100 * DAY_MILLIS }().first()
+        val status = ObserveTrial(repo, now = { start + 100 * DAY_MILLIS })().first()
         assertThat(status.entitlement).isEqualTo(Entitlement.Free)
     }
 
