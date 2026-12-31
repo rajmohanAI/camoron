@@ -32,6 +32,11 @@ class RawBurst(
     val rotationDegrees: Int,
     /** The camera's own JPEG of the first frame: shown at once, and kept if developing fails. */
     val preview: CapturedImage,
+    /**
+     * Exposure time in seconds times ISO over 100, which tells a dim scene from a bright one when
+     * tone mapping; null when the camera doesn't say.
+     */
+    val exposureIndex: Float? = null,
 )
 
 enum class RawColour { RED, GREEN, BLUE }

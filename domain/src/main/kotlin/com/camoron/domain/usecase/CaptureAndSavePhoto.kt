@@ -54,7 +54,9 @@ class CaptureAndSavePhoto @Inject constructor(
         if (detailFrames > 1) {
             val burst = retryOnce { camera.captureRawBurst(deviceRotationDegrees, detailFrames) }
             onCaptured(burst.preview)
-            return saving.withLock { media.save(adjust(processor.developRaw(burst), adjustments)) }
+            // The developed RAW is already tone mapped, cleaned and sharpened: the touch-up meant for
+            // the camera's own JPEG would only redo that work on top.
+            return saving.withLock { media.save(adjust(processor.developRaw(burst), adjustments.copy(enhance = false))) }
         }
         if (nightFrames > 1) {
             val frames = retryOnce { camera.captureBurst(deviceRotationDegrees, nightFrames) }

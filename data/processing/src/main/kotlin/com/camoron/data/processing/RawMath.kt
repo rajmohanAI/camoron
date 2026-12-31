@@ -51,6 +51,22 @@ internal object RawMath {
     }
 
     /**
+     * Whether a frame whose best whole-frame shift leaves a mean block difference of [meanError]
+     * lines up with the reference, whose mean block value is [referenceMean] (both from [blockLuma],
+     * so four values each, black removed, out of 4 × [range]). Allows [MAX_FRAME_ERROR] of the
+     * picture's brightness plus what the sensor's noise ([noiseScale], [noiseOffset], as in [Merge])
+     * alone puts between two frames: in dim light noise by itself is far more than a quarter of the
+     * brightness, and a fixed share threw away every frame of exactly the bursts that need merging.
+     */
+    fun linesUp(meanError: Float, referenceMean: Float, range: Float, noiseScale: Float, noiseOffset: Float): Boolean {
+        val level = (referenceMean / (4 * range)).coerceAtLeast(0f)
+        val sigma = range * sqrt(noiseScale * level + noiseOffset)
+        // Two blocks of four values: the difference has a deviation of 2√2 σ, and its mean absolute value is √(2/π) of that.
+        val noise = NOISE_ABS_PER_SIGMA * sigma
+        return meanError <= MAX_FRAME_ERROR * referenceMean + NOISE_ALLOWANCE * noise
+    }
+
+    /**
      * Tile grid over a [width]×[height] block image: tiles of [TILE] blocks starting every half
      * tile, beginning half a tile before the edge so the blend weights add up to one everywhere.
      */
@@ -227,6 +243,12 @@ internal object RawMath {
         whiteBalance: FloatArray,
         private val matrix: FloatArray,
         private val shading: Shading?,
+        /**
+         * Lowest value kept. 0 for an 8-bit develop; a little below 0 when more processing follows,
+         * because clipping noise at black lifts the darkest areas unevenly per colour (a purple or
+         * magenta cast once the shadows are brightened).
+         */
+        private val floor: Float = 0f,
     ) {
         private val gains = FloatArray(3) { whiteBalance[it] / range }
         private val tone = toneCurve()
@@ -238,7 +260,7 @@ internal object RawMath {
                     val i = y * width + x
                     val colour = pattern[(y and 1) * 2 + (x and 1)]
                     val gain = gains[colour] * (shading?.gain(colour, x, y, width, height) ?: 1f)
-                    raw[i] = (raw[i] * gain).coerceIn(0f, 1f)
+                    raw[i] = (raw[i] * gain).coerceIn(floor, 1f)
                 }
             }
         }
@@ -253,6 +275,49 @@ internal object RawMath {
                 val b = matrix[6] * rgb[0] + matrix[7] * rgb[1] + matrix[8] * rgb[2]
                 out[x] = (0xFF shl 24) or (toned(r) shl 16) or (toned(g) shl 8) or toned(b)
             }
+        }
+
+        /** Pixel ([x], [y]) as linear, white-balanced sRGB in [out] (after [normalise]), before any tone curve. */
+        fun linear(x: Int, y: Int, out: FloatArray) {
+            demosaic(x, y, out)
+            val r = out[0]
+            val g = out[1]
+            val b = out[2]
+            out[0] = matrix[0] * r + matrix[1] * g + matrix[2] * b
+            out[1] = matrix[3] * r + matrix[4] * g + matrix[5] * b
+            out[2] = matrix[6] * r + matrix[7] * g + matrix[8] * b
+        }
+
+        /**
+         * A copy [scale] times smaller each way (scale even) of the picture's log2 brightness, after
+         * [normalise], for [ToneMath.BaseMap]: each value is the mean brightness of its area, from
+         * the 2×2 blocks' own colours without demosaicing. Returns the copy, its width and height.
+         */
+        fun smallLog(scale: Int): Triple<FloatArray, Int, Int> {
+            val lw = (width + scale - 1) / scale
+            val lh = (height + scale - 1) / scale
+            val sum = FloatArray(lw * lh)
+            val count = IntArray(lw * lh)
+            val rgb = FloatArray(3)
+            for (by in 0 until height / 2) {
+                for (bx in 0 until width / 2) {
+                    rgb[0] = 0f; rgb[1] = 0f; rgb[2] = 0f
+                    for (dy in 0..1) for (dx in 0..1) {
+                        val x = 2 * bx + dx
+                        val y = 2 * by + dy
+                        val colour = colourAt(x, y)
+                        rgb[colour] += if (colour == GREEN) raw[y * width + x] / 2 else raw[y * width + x]
+                    }
+                    val r = matrix[0] * rgb[0] + matrix[1] * rgb[1] + matrix[2] * rgb[2]
+                    val g = matrix[3] * rgb[0] + matrix[4] * rgb[1] + matrix[5] * rgb[2]
+                    val b = matrix[6] * rgb[0] + matrix[7] * rgb[1] + matrix[8] * rgb[2]
+                    val k = (2 * by / scale) * lw + 2 * bx / scale
+                    sum[k] += ToneMath.luminance(r, g, b)
+                    count[k]++
+                }
+            }
+            for (k in sum.indices) sum[k] = ToneMath.logOf(if (count[k] > 0) sum[k] / count[k] else 0f)
+            return Triple(sum, lw, lh)
         }
 
         private fun toned(linear: Float): Int = tone[(linear.coerceIn(0f, 1f) * (TONE_STEPS - 1) + 0.5f).toInt()]
@@ -289,7 +354,7 @@ internal object RawMath {
             }
         }
 
-        private fun clamp(v: Float) = v.coerceIn(0f, 1f)
+        private fun clamp(v: Float) = v.coerceIn(floor, 1f)
     }
 
     /** Lens shading gains on a coarse grid, interleaved r, g, b per point, row-major. */
@@ -310,6 +375,32 @@ internal object RawMath {
     }
 
     /**
+     * Capture sharpening on ARGB [pixels] ([width] × [rows], the first and last row only read):
+     * a small unsharp mask on brightness with coring, so edges and texture crispen while
+     * differences at the noise level are left alone. Writes the inner rows to [out].
+     */
+    fun sharpenRows(pixels: IntArray, width: Int, rows: Int, out: IntArray) {
+        fun luma(p: Int) = MergeMath.luma(p).toFloat()
+        for (y in 1 until rows - 1) {
+            for (x in 0 until width) {
+                var sum = 0f
+                for (dy in -1..1) {
+                    val row = (y + dy) * width
+                    for (dx in -1..1) sum += luma(pixels[row + (x + dx).coerceIn(0, width - 1)])
+                }
+                val p = pixels[y * width + x]
+                val d = luma(p) - sum / 9f
+                val cored = if (d > SHARPEN_CORE) d - SHARPEN_CORE else if (d < -SHARPEN_CORE) d + SHARPEN_CORE else 0f
+                val add = (SHARPEN_AMOUNT * cored).toInt()
+                val r = (((p shr 16) and 0xFF) + add).coerceIn(0, 255)
+                val g = (((p shr 8) and 0xFF) + add).coerceIn(0, 255)
+                val b = ((p and 0xFF) + add).coerceIn(0, 255)
+                out[(y - 1) * width + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+    }
+
+    /**
      * Linear light to 8-bit sRGB, with a little extra contrast in the mid-tones as camera photos
      * have, so the developed photo looks like the camera's own before our optimisation runs.
      */
@@ -321,6 +412,15 @@ internal object RawMath {
     }
 
     const val GREEN = 1
+
+    private const val SHARPEN_AMOUNT = 0.9f
+    /** Brightness differences (0..255) at or below this are taken for noise and not sharpened. */
+    private const val SHARPEN_CORE = 1.5f
+
+    /** Mean block difference, against the picture's mean brightness, allowed beyond noise. */
+    const val MAX_FRAME_ERROR = 0.25f
+    private const val NOISE_ABS_PER_SIGMA = 2.2568f
+    private const val NOISE_ALLOWANCE = 1.5f
     const val TILE = 32
     private const val HALF = TILE / 2
     const val LOCAL_RADIUS = 2
