@@ -41,6 +41,7 @@ kotlin {
 dependencies {
     implementation(projects.core.common)
     implementation(projects.core.designsystem)
+    implementation(projects.feature.plus)
     implementation(projects.core.imaging)
     implementation(libs.mediapipe.tasks.vision)
     implementation(libs.androidx.lifecycle.runtime.compose)

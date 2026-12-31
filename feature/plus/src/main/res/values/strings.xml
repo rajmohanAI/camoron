@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plus_title">Camoron Plus</string>
+    <string name="plus_locked_body">Your 90-day free trial has ended. This is part of Camoron Plus, a one-time purchase that unlocks every feature for good.</string>
+    <string name="plus_owned_body">Camoron Plus is unlocked. Every feature is yours for good. Thank you!</string>
+    <string name="plus_buy">Buy</string>
+    <!-- %1$s is Google Play's price, for example ₹299.00 -->
+    <string name="plus_buy_price">Buy for %1$s</string>
+    <string name="plus_restore">Restore purchase</string>
+    <string name="plus_not_now">Not now</string>
+    <string name="plus_ok">OK</string>
+    <string name="plus_msg_unlocked">Camoron Plus is unlocked. Thank you!</string>
+    <string name="plus_msg_pending">Your payment is pending. Plus unlocks as soon as Google Play confirms it.</string>
+    <string name="plus_msg_nothing_to_restore">No Camoron Plus purchase found for this Google account.</string>
+    <string name="plus_msg_failed">Google Play couldn\'t finish that. Please try again.</string>
+    <string name="plus_unavailable_no_play">Buying needs the Google Play Store, signed in to your Google account.</string>
+    <string name="plus_unavailable_not_listed">Camoron Plus isn\'t on sale on Google Play yet.</string>
+    <string name="plus_unavailable_error">Couldn\'t reach Google Play. Check your connection and try again.</string>
+</resources>

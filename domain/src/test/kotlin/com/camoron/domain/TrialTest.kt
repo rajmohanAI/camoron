@@ -52,7 +52,21 @@ class TrialTest {
         val repo = object : TrialRepository {
             override val trialStartedAtMillis = flowOf(start)
         }
-        val status = ObserveTrial(repo) { start + 100 * DAY_MILLIS }().first()
+        val status = ObserveTrial(repo, now = { start + 100 * DAY_MILLIS })().first()
         assertThat(status.entitlement).isEqualTo(Entitlement.Free)
+    }
+
+    @Test
+    fun `observe trial unlocks everything once plus is bought after the trial`() = runTest {
+        val repo = object : TrialRepository {
+            override val trialStartedAtMillis = flowOf(start)
+        }
+        val owned = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val observe = ObserveTrial(repo, { start + 100 * DAY_MILLIS }, owned)
+        assertThat(observe().first().entitlement).isEqualTo(Entitlement.Free)
+        owned.value = true
+        val status = observe().first()
+        assertThat(status.purchased).isTrue()
+        assertThat(status.entitlement).isEqualTo(Entitlement.Plus)
     }
 }

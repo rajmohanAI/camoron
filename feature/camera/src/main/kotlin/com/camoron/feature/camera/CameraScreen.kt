@@ -122,7 +122,7 @@ import com.camoron.domain.model.EnhanceParams
 import com.camoron.domain.model.FocusTarget
 import com.camoron.domain.model.LensFacing
 import com.camoron.domain.model.ShotLook
-import com.camoron.core.designsystem.PlusLockedDialog
+import com.camoron.feature.plus.PlusLockedDialog
 import com.camoron.domain.model.PixelSize
 
 @Composable

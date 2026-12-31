@@ -153,7 +153,7 @@ class CameraViewModelTest {
         object : TrialRepository {
             override val trialStartedAtMillis = flowOf(TRIAL_START)
         },
-        { TRIAL_START },
+        now = { TRIAL_START },
     ) {
         override fun invoke() = trialStatus
     }

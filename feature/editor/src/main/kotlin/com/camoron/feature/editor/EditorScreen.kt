@@ -79,7 +79,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.camoron.core.designsystem.PlusLockBadge
-import com.camoron.core.designsystem.PlusLockedDialog
+import com.camoron.feature.plus.PlusLockedDialog
 import com.camoron.domain.model.Adjustment
 import com.camoron.domain.model.CropAspect
 import com.camoron.domain.model.CropMath

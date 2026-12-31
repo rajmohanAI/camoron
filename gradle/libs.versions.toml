@@ -24,6 +24,9 @@ codeScanner = "16.1.0"
 documentScanner = "16.0.0-beta1"
 subjectSegmentation = "16.0.0-beta1"
 aboutLibraries = "11.6.3"
+# Google Play Billing (Camoron Plus). The Java artifact, wrapped in coroutines by hand, so its Kotlin
+# version never has to match ours.
+playBilling = "9.2.1"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -61,6 +64,7 @@ play-services-code-scanner = { module = "com.google.android.gms:play-services-co
 play-services-document-scanner = { module = "com.google.android.gms:play-services-mlkit-document-scanner", version.ref = "documentScanner" }
 litert-gpu = { module = "com.google.ai.edge.litert:litert-gpu", version.ref = "litert" }
 litert-gpu-api = { module = "com.google.ai.edge.litert:litert-gpu-api", version.ref = "litert" }
+play-billing = { module = "com.android.billingclient:billing", version.ref = "playBilling" }
 mediapipe-tasks-vision = { module = "com.google.mediapipe:tasks-vision", version.ref = "mediapipe" }
 
 junit = { module = "junit:junit", version.ref = "junit" }

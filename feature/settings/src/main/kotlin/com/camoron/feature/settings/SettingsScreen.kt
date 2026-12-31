@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.pluralStringResource
 import com.camoron.core.designsystem.Spotlight
 import com.camoron.domain.model.TrialStatus
+import com.camoron.feature.plus.PlusPurchaseActions
 import java.text.DateFormat
 import java.util.Date
 import androidx.compose.foundation.layout.Column
@@ -215,6 +216,7 @@ private fun TrialCard(trial: TrialStatus) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                PlusPurchaseActions(Modifier.padding(top = 12.dp))
             }
             else -> {
                 Text(stringResource(R.string.trial_ended_title), style = MaterialTheme.typography.titleMedium)
@@ -223,6 +225,7 @@ private fun TrialCard(trial: TrialStatus) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                PlusPurchaseActions(Modifier.padding(top = 12.dp))
             }
         }
     }
