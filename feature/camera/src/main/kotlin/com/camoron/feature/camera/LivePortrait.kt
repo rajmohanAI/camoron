@@ -17,6 +17,16 @@ interface LivePortrait {
     fun stop()
 }
 
+/** One live Portrait frame as the camera saw it ([original]) and as the viewfinder showed it ([shown]). */
+class PortraitSample(
+    val width: Int,
+    val height: Int,
+    val original: IntArray,
+    val shown: IntArray,
+    /** Share of the frame kept sharp, 0..1. */
+    val coverage: Float,
+)
+
 /** How the live Portrait blur has been doing, for the Camoron Tester's report. */
 data class PortraitLiveStats(
     /** Frames blurred (or tried). */

@@ -450,6 +450,23 @@ class CameraViewModelTest {
     }
 
     @Test
+    fun `the tester can see the newest live portrait frame next to its camera frame`() = runTest {
+        val vm = viewModel()
+        vm.setMode(CaptureMode.PORTRAIT)
+        assertThat(vm.portraitSample()).isNull()
+        val frame = IntArray(4 * 2) { it }
+        vm.livePortrait.process(frame, 4, 2)
+        val sample = vm.portraitSample()!!
+        assertThat(sample.width).isEqualTo(4)
+        assertThat(sample.height).isEqualTo(2)
+        assertThat(sample.original).isEqualTo(frame)
+        assertThat(sample.shown).isEqualTo(IntArray(8) { it.inv() })
+        assertThat(sample.coverage).isWithin(1e-6f).of(0.5f)
+        vm.livePortrait.stop()
+        assertThat(vm.portraitSample()).isNull()
+    }
+
+    @Test
     fun `the portrait preview starts at the usual blur and eases from there`() = runTest {
         val vm = viewModel()
         vm.setMode(CaptureMode.PORTRAIT)
