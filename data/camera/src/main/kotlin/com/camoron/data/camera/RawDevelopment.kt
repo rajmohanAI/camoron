@@ -82,7 +82,15 @@ internal object RawDevelopment {
             shading = shading(result),
             rotationDegrees = rotationDegrees,
             preview = preview,
+            exposureIndex = exposureIndex(result),
         )
+    }
+
+    /** Exposure seconds × ISO / 100 of a frame, or null when the camera doesn't report both. */
+    private fun exposureIndex(result: CaptureResult): Float? {
+        val nanos = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: return null
+        val iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: return null
+        return (nanos / 1e9 * iso / 100).toFloat().takeIf { it > 0f }
     }
 
     private fun shading(result: CaptureResult): LensShading? {

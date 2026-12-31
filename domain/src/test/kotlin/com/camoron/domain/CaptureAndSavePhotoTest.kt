@@ -168,7 +168,8 @@ class CaptureAndSavePhotoTest {
         val uri = useCase(includeDng = true)(0, includeRaw = true, adjustments = adjustments, detailFrames = 4, onCaptured = { shown = it })
         assertThat(shown).isEqualTo(jpeg)
         assertThat(developed).containsExactly(4)
-        assertThat(processed).containsExactly(adjustments)
+        // The developed RAW is finished already, so it gets the crop but not the JPEG touch-up.
+        assertThat(processed).containsExactly(adjustments.copy(enhance = false))
         assertThat(uri).isEqualTo("content://1")
         assertThat(saved.single().bytes.single()).isEqualTo(9.toByte())
     }
