@@ -102,11 +102,13 @@ kotlin {
 dependencies {
     implementation(projects.core.common)
     implementation(projects.core.designsystem)
+    implementation(projects.data.billing)
     implementation(projects.data.camera)
     implementation(projects.data.media)
     implementation(projects.data.processing)
     implementation(projects.data.settings)
     implementation(projects.feature.onboarding)
+    implementation(projects.feature.plus)
     implementation(projects.feature.camera)
     implementation(projects.feature.settings)
     implementation(projects.feature.editor)

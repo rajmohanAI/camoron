@@ -45,7 +45,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.camoron.core.designsystem.PlusLockBadge
-import com.camoron.core.designsystem.PlusLockedDialog
+import com.camoron.feature.plus.PlusLockedDialog
 import com.camoron.core.designsystem.Spotlight
 import com.camoron.domain.model.Entitlement
 import com.camoron.domain.model.Feature
