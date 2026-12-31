@@ -8,3 +8,7 @@ build/
 .externalNativeBuild
 .cxx
 .kotlin/
+# Release signing: the upload key and its passwords never go in the repository.
+*.jks
+upload-keystore*
+keystore.properties

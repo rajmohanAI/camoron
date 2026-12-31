@@ -31,6 +31,11 @@ jobs:
       - name: Assemble debug, fast and tester APKs
         run: ./gradlew assembleDebug assembleFast assembleAutotest --stacktrace
 
+      # The Play bundle is minified by R8, which can fail where debug builds don't. Pull requests have no
+      # upload key, so this bundle is unsigned; the Release workflow builds the signed one.
+      - name: Build release bundle (unsigned)
+        run: ./gradlew :app:bundleRelease --stacktrace
+
       # Google Play rejects apps whose 64-bit native libraries don't work on 16 KB memory pages.
       - name: Check native libraries are 16 KB page-size aligned
         run: python3 tools/check_16kb_alignment.py app/build/outputs/apk/debug/*.apk app/build/outputs/apk/fast/*.apk app/build/outputs/apk/autotest/*.apk
