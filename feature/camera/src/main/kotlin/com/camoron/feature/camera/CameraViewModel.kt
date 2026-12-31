@@ -1032,12 +1032,14 @@ class CameraViewModel @Inject constructor(
             portraitMisses = 0
             portraitBlur.onCoverage(frame.coverage)
             portraitLast = frame.pixels
+            portraitSample = PortraitSample(width, height, pixels, frame.pixels, frame.coverage)
             return frame.pixels
         }
 
         override fun stop() {
             portraitMisses = 0
             portraitLast = null
+            portraitSample = null
             portraitBlur.reset()
         }
     }
@@ -1045,6 +1047,13 @@ class CameraViewModel @Inject constructor(
     /** The last finished live frame, shown once more when the models miss a frame. */
     @Volatile
     private var portraitLast: IntArray? = null
+
+    /** The newest live frame the models finished, kept for the tester's report. */
+    @Volatile
+    private var portraitSample: PortraitSample? = null
+
+    /** The newest finished live Portrait frame: what the camera saw and what the viewfinder showed. */
+    fun portraitSample(): PortraitSample? = portraitSample
 
     /** Looks in a row in which the models found nobody; see [livePortrait]. */
     @Volatile

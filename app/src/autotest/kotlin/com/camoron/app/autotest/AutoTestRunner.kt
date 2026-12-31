@@ -1,5 +1,7 @@
 package com.camoron.app.autotest
 
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.SystemClock
 import com.camoron.core.common.DiagnosticLog
 import com.camoron.domain.model.CameraSettings
@@ -19,6 +21,8 @@ import com.camoron.feature.camera.CameraUiState
 import com.camoron.feature.camera.CameraViewModel
 import com.camoron.feature.camera.CaptureMode
 import com.camoron.feature.camera.MoreWheel
+import com.camoron.feature.camera.PortraitSample
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -362,17 +366,41 @@ class AutoTestRunner(
     private suspend fun watchPortrait(): Triple<StepStatus, String, String?> {
         vm.resetPortraitStats()
         delay(PORTRAIT_WATCH_MS)
+        // Phones with their own bokeh mode blur in the camera, so Camoron's live blur rightly stays off.
+        if (!state.softwarePortrait) {
+            return Triple(StepStatus.INFO, "Using the phone's own bokeh mode (${state.activeExtension}); Camoron's live blur is off", null)
+        }
         val s = vm.portraitStats()
         if (s.frames == 0) return Triple(StepStatus.FAIL, "The live blur didn't run", null)
+        // What the viewfinder showed next to what the camera saw, so the blur can be judged by eye.
+        val sample = vm.portraitSample()
+        val snapshot = sample?.let { runCatching { saveSideBySide(it) }.getOrNull() }
+        val kept = sample?.let { "; kept %.0f%% sharp".format(java.util.Locale.US, it.coverage * 100) }.orEmpty()
         val speed = "%.0f fps, %.0f ms a frame".format(java.util.Locale.US, s.fps, s.avgRenderMs)
         val looksPerSecond = s.finds * 1000f / PORTRAIT_WATCH_MS
         val finding = "subject found in ${s.found} of ${s.finds} looks (%.1f a second), %.0f ms each".format(java.util.Locale.US, looksPerSecond, s.avgFindMs)
         return when {
             s.found == 0 -> Triple(StepStatus.INFO, "Nobody in view, so nothing to keep sharp ($speed; ${s.finds} looks, %.0f ms each). Stand in front of the phone for a full check".format(java.util.Locale.US, s.avgFindMs), null)
-            s.fps < PORTRAIT_MIN_FPS -> Triple(StepStatus.FAIL, "Portrait viewfinder too jerky: $speed; $finding", null)
-            s.fps < PORTRAIT_GOOD_FPS -> Triple(StepStatus.INFO, "Works but below ${PORTRAIT_GOOD_FPS.toInt()} fps: $speed; $finding", null)
-            else -> Triple(StepStatus.PASS, "Live blur at $speed; $finding", null)
+            s.fps < PORTRAIT_MIN_FPS -> Triple(StepStatus.FAIL, "Portrait viewfinder too jerky: $speed; $finding$kept", snapshot)
+            s.fps < PORTRAIT_GOOD_FPS -> Triple(StepStatus.INFO, "Works but below ${PORTRAIT_GOOD_FPS.toInt()} fps: $speed; $finding$kept", snapshot)
+            else -> Triple(StepStatus.PASS, "Live blur at $speed; $finding$kept", snapshot)
         }
+    }
+
+    /** Saves [sample] as one picture, camera frame on the left and viewfinder on the right; returns its uri. */
+    private fun saveSideBySide(sample: PortraitSample): String {
+        val w = sample.width
+        val h = sample.height
+        val both = Bitmap.createBitmap(w * 2, h, Bitmap.Config.ARGB_8888)
+        both.setPixels(sample.original, 0, w, 0, 0, w, h)
+        both.setPixels(sample.shown, 0, w, w, 0, w, h)
+        val file = File(run.dir, "portrait-live-${SystemClock.elapsedRealtime()}.jpg")
+        try {
+            file.outputStream().use { both.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        } finally {
+            both.recycle()
+        }
+        return Uri.fromFile(file).toString()
     }
 
     /**
