@@ -10,6 +10,14 @@ plugins {
     alias(libs.plugins.aboutlibraries)
 }
 
+// Read from environment variables first, then from ~/.gradle/gradle.properties for a local signed build.
+val uploadKey = listOf(
+    "CAMORON_UPLOAD_STORE_FILE",
+    "CAMORON_UPLOAD_STORE_PASSWORD",
+    "CAMORON_UPLOAD_KEY_ALIAS",
+    "CAMORON_UPLOAD_KEY_PASSWORD",
+).associateWith { System.getenv(it) ?: providers.gradleProperty(it).orNull }
+
 android {
     namespace = "com.camoron.app"
     compileSdk = 36
@@ -19,9 +27,10 @@ android {
         minSdk = 26
         targetSdk = 36
         // CI numbers each build, so the phone's App info shows which build is installed.
-        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        // The release workflow passes its own run number, so every upload to Play has a higher versionCode.
+        val build = (System.getenv("CAMORON_VERSION_CODE") ?: System.getenv("GITHUB_RUN_NUMBER"))?.toIntOrNull() ?: 1
         versionCode = build
-        versionName = "0.1.$build"
+        versionName = System.getenv("CAMORON_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.1.$build"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The tester build hides the normal app's launcher icon behind its own Auto test screen.
         manifestPlaceholders["mainLauncherCategory"] = "android.intent.category.LAUNCHER"
@@ -35,6 +44,17 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        // Play upload key. It never lives in the repository: the release workflow writes the keystore
+        // from a GitHub secret and passes the passwords as environment variables (see docs/release-signing.md).
+        // Without them, release builds come out unsigned, which is what pull-request CI checks.
+        if (uploadKey.values.all { !it.isNullOrBlank() }) {
+            create("upload") {
+                storeFile = file(uploadKey.getValue("CAMORON_UPLOAD_STORE_FILE")!!)
+                storePassword = uploadKey["CAMORON_UPLOAD_STORE_PASSWORD"]
+                keyAlias = uploadKey["CAMORON_UPLOAD_KEY_ALIAS"]
+                keyPassword = uploadKey["CAMORON_UPLOAD_KEY_PASSWORD"]
+            }
+        }
     }
 
     buildTypes {
@@ -45,6 +65,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfigs.findByName("upload")?.let { signingConfig = it }
         }
         // A fast build for trying on a phone: optimised like a release (not debuggable, so the app
         // runs at full speed) but signed with the shared debug key so it installs over CI builds.
